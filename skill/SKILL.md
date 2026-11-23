@@ -1,6 +1,6 @@
 ---
 name: rea-tool-gateway
-description: Use when REA tools appear as the mcp__rea__ meta tools (search_tools / tool_schema / call_tool / bundles / maintenance) instead of the full set (207 tools on REA 6.7.0). Explains how to reach every REA reverse-engineering tool through the gateway, when to load a bundle, how to switch tool sets at runtime, and how to check/apply gateway and REA updates plus classify newly added tools.
+description: Use when REA tools appear as the mcp__rea__ meta tools (search_tools / tool_schema / call_tool / bundles / maintenance) instead of the full set (263 tools on REA 6.10.1). Explains how to reach every REA reverse-engineering tool through the gateway, when to load a bundle, how to switch tool sets at runtime, and how to check/apply gateway and REA updates plus classify newly added tools.
 metadata:
   version: "1"
 ---
@@ -9,7 +9,7 @@ metadata:
 
 当 REA 的工具列表里只有几个元工具（`mcp__rea__search_tools`、`mcp__rea__tool_schema`、
 `mcp__rea__call_tool`、`mcp__rea__bundles`、`mcp__rea__maintenance`）时，说明 `rea-mcp-lite` 代理正在把关：
-REA 的全部工具（6.7.0 为 207 个）**没有消失**，只是默认不摆到桌面上（省约 53k token 上下文）。
+REA 的全部工具（6.10.1 为 263 个）**没有消失**，只是默认不摆到桌面上（省约 88k token 上下文）。
 
 ## 调用任何 REA 工具
 
@@ -41,11 +41,12 @@ mcp__rea__bundles { "action": "deactivate", "bundles": ["native"] }  # 卸载
 mcp__rea__bundles { "action": "set",        "bundles": ["js","web"] }# 直接替换
 ```
 
-族（REA 6.7.0 计数）：`nav`(23) `native`(44) `apple`(12) `managed`(7) `js`(13) `web`(15)
-`android`(39) `debug`(20) `formats`(7) `capture`(6) `evidence`(16) `runtime`(11) `all`(207)。
+族（REA 6.10.1 计数）：`nav`(25) `native`(60) `apple`(14) `managed`(8) `js`(13) `web`(17)
+`android`(41) `debug`(20) `formats`(16) `capture`(6) `evidence`(23) `runtime`(16) `appbuild`(10) `all`(263)。
 
 按任务挑族：Electron/JS 应用 → `js`；网页/CDP → `web`；原生二进制 → `nav` + `native`；
-.NET → `managed`；Android/APK → `android`；跨版本对比与证据包 → `evidence`。
+.NET → `managed`；Android/APK → `android`；跨版本对比与证据包 → `evidence`；
+需要在隔离环境里真跑应用、抓构建过程 → `appbuild`（要 Docker + agentenv，会下载安装包）。
 
 ## 体检与更新
 

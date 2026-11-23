@@ -225,7 +225,14 @@ try {
   );
   check('识别出 rea 服务器已连接', state.server.phase === 'active', state.server.phase);
   const webBundle = state.bundles.find((b) => b.id === 'web');
-  check('web 族：15 个工具、成本 > 0', webBundle.toolCount === 15 && webBundle.tokens > 0, `${webBundle.toolCount} / ${webBundle.tokens} tok`);
+  // 族内工具数随 REA 版本变化（6.8.0 是 15 个，6.10.1 是 17 个），所以不写死：基准从快照派生，
+  // 断言的是「面板数与快照里带 web 标记的工具数一致」这条口径关系。
+  const webInSnapshot = readSnapshotRaw().tools.filter((t) => Array.isArray(t.bundles) && t.bundles.includes('web')).length;
+  check(
+    'web 族的工具数与快照一致、成本 > 0',
+    webInSnapshot > 0 && webBundle.toolCount === webInSnapshot && webBundle.tokens > 0,
+    `${webBundle.toolCount} / 快照 ${webInSnapshot} / ${webBundle.tokens} tok`,
+  );
   check('未勾选时族都是未激活', state.bundles.every((b) => b.active === false));
 
   const saveRes = await call(handler, { method: 'POST', url: '/rea-lite/active', body: { bundles: ['web', 'js'] } });

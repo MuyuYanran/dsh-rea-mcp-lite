@@ -22,30 +22,51 @@ definitions the model sees*, not how big each one is.
 
 ## What it saves
 
-Measured on **REA 6.8.0** (`REA_MCP_INPUT_SCHEMA_PROFILE=compact`, `lite: "mild"`):
+Measured on **REA 6.10.1** (`lite: "mild"` + one-line descriptions, i.e. the default profile):
 
 | Scenario | Tools visible to the model | Approx. tokens |
 | --- | --- | --- |
-| **Default (meta-tools only)** | 5 | **624** |
-| Everything loaded (after this proxy's trimming) | 234 | 35.5k |
-| Without this proxy (direct REA, model-visible part) | 229 | ~75k |
+| **Default (meta-tools only)** | 5 | **627** |
+| Everything loaded (after this proxy's trimming) | 268 | 49.3k |
+| Without this proxy (direct REA, model-visible part) | 263 | ~88k |
 
 For an earlier version (REA 6.4.0, 170 tools) the same numbers were ~70k tokens direct and ~49k
 through the proxy fully loaded; by 6.7.0 that became 207 tools and ~26.9k tokens through the proxy
-(the newer `compact` schema profile trimmed harder). 6.8.0 is back up to 229 tools and both sides
-grew by roughly 40% — the saving is still around half; see "Version adaptation".
+(the `compact` schema profile trimmed harder). 6.8.0 came back to 229 tools with both sides ~40%
+higher; 6.10.1 is 263 tools / ~88k direct / 49.3k through the proxy — the saving stays above 40%;
+see "Version adaptation".
 
 ## Why this is not "schema compression"
 
-Measured on the actual REA 6.8.0 `tools/list` payload (`REA_MCP_INPUT_SCHEMA_PROFILE=compact`):
+Since 6.10 REA ships `outputSchema` off by default (`REA_MCP_OUTPUT_SCHEMA_PROFILE=off`), so the
+payload is no longer the 6.8 shape where "91% is scary-looking `outputSchema`". The 6.10.1
+`tools/list` payload with default settings:
 
 | Scope | Characters | Share |
 | --- | --- | --- |
-| The whole payload REA sends | 3,504,736 | 100% (≈974k tok) |
-| `outputSchema` | 3,199,098 | **91.3%** |
-| `inputSchema` | 121,537 | 3.5% |
-| `description` | 135,500 | 3.9% |
-| **What actually reaches the model (name + description + inputSchema)** | **270,966** | **7.7% (≈75k tok)** |
+| The whole payload (263 tools) | 351,858 | 100% (≈98k tok) |
+| `inputSchema` | 159,168 | 45.2% |
+| `description` | 140,977 | 40.1% |
+| `annotations` + `title` | 29,338 | 8.3% |
+| **What actually reaches the model (name + description + inputSchema)** | **316,208** | **89.9%** |
+
+Almost everything in the payload now reaches the context, and **not one of the 263 tools carries an
+`outputSchema`**. That makes the conclusion harder, not weaker:
+
+- there is nothing left to cut: turning it back on (`REA_MCP_OUTPUT_SCHEMA_PROFILE=compact`) adds
+  314k characters to the payload, and that part **still never reaches the context**;
+- the real cost is that **every tool ships a `description` and an `inputSchema`**. Ranked by return:
+
+  | Lever | Resulting characters | vs. direct | Note |
+  | --- | --- | --- | --- |
+  | Direct (untouched) | 316,208 | 100% | ≈88k tok |
+  | Trim schemas only (`lite: "mild"`, descriptions intact) | 288,614 | 91.3% | cutting `pattern`/`format` saves 8.7% |
+  | Compress descriptions only (schemas intact) | 205,117 | 64.9% | **saves 35%** — this is where the money is |
+  | Both (default profile) | 177,523 | 56.1% | ≈49k tok |
+  | Plus aggressive trimming (`lite: "aggressive"`) | 174,968 | 55.3% | 0.8% more; not worth it |
+
+Description length is the first-order term; schema redundancy is second-order. And no amount of
+trimming removes the **per-tool existence cost** — only *not exposing them at once* does.
 
 When DSH assembles an LLM request it maps exactly three fields — `@deepseek-ai/dsh-llm-deepseek/lib/index.js`:
 
@@ -58,15 +79,13 @@ tools: options.tools.map((tool) => ({
 }))
 ```
 
-`outputSchema` is used only inside DSH to validate tool results; it **costs no context at all**. So:
+`outputSchema` is used only inside DSH to validate tool results; it **costs no context at all**
+(which is why this proxy forwards it untouched).
 
-- 91% of that 716k-token payload is the part that looks scary and costs nothing;
-- deleting it saves **0%**; trimming `pattern`/`format` saves a couple of percent; cutting
-  descriptions to one sentence saves about 2%;
-- the real cost is **the number of tools** (229 as of this version).
-
-So the core idea here is **progressive disclosure**, not schema shrinking. Schema trimming
-(`lite`) is only a secondary optimisation.
+So the core idea here is **progressive disclosure**, not schema shrinking: five meta-tools (627 tok)
+sit in context and any of the other 263 tools is one `call_tool` away. Trimming (`lite` /
+`shortDescription`) is a secondary optimisation that takes a fully loaded set from 88k to 49k —
+but only not loading it removes the 49k.
 
 ## How it works
 
@@ -99,6 +118,8 @@ npm i -g rea-agents          # or: pnpm add rea-agents; npx also works
 # or use the official skill: rea setup --skill --yes
 ```
 
+> **Node version**: REA 6.10+ checks its own runtime; measured range is `^22.23.4 || ^24.22.1 || >=26.12.1`. Outside it REA writes one line to stderr and exits (nothing on stdout), which shows up as "tool list timed out". If DSH's bundled node is older than that line, point `child.command` at a newer node.
+
 **(2) Write a config**: copy `config.example.json` to `config.json`, then point `child.args[0]` at
 your `rea.mjs` and `env.JAVA_HOME` at your JDK.
 
@@ -111,7 +132,7 @@ cp config.example.json config.json   # Windows: Copy-Item config.example.json co
   "activeBundles": [],        // always-on bundles; [] = meta-tools only
   "lite": "mild",             // off | mild | aggressive
   "child": {
-    "command": "node",        // an absolute path to node is recommended
+    "command": "node",        // an absolute path to node is recommended; must satisfy REA's Node range
     "args": ["<...>/node_modules/rea-agents/scripts/rea.mjs", "mcp"],
     "env": { "REA_MCP_INPUT_SCHEMA_PROFILE": "compact", "JAVA_HOME": "<your JDK>" }
   }
@@ -146,7 +167,7 @@ consistent with what REA's official skill references):
 
 | Tool | Purpose |
 | --- | --- |
-| `search_tools` | Search all 229 tools by name + description; returns one-line purpose, required parameters, owning bundle, and whether it is currently loaded |
+| `search_tools` | Search all 263 tools by name + description; returns one-line purpose, required parameters, owning bundle, and whether it is currently loaded |
 | `tool_schema` | Fetch a tool's **complete**, untrimmed inputSchema — use it to construct complex arguments precisely |
 | `call_tool` | Call **any** tool, including tools in unloaded bundles: `{"tool":"analyze_function","arguments":{"procedure":"main"}}` |
 | `bundles` | List/switch bundles, and manage named presets: `action = list \| activate \| deactivate \| set \| save-preset \| load-preset \| remove-preset` |
@@ -157,24 +178,24 @@ lying on the desk*.
 
 ## Bundles
 
-Measured on **REA 6.8.0 (229 tools, `lite: "mild"`)**; for older versions see "Version adaptation".
+Measured on **REA 6.10.1 (263 tools, `lite: "mild"`)**; for older versions see "Version adaptation".
 
 | Bundle | Tools | Approx. tokens | Contents |
 | --- | --- | --- | --- |
-| `native` | 53 | 6.8k | Native static analysis (pseudocode, assembly, xrefs, annotations) |
-| `android` | 40 | 4.0k | Android / ADB / JEB (devices, logs, APKs, Flutter, HarmonyOS) |
-| `evidence` | 18 | 3.9k | Evidence governance (comparison, verification, residual unknowns, reconstruction ledger) |
-| `web` | 15 | 3.5k | Web / browsers (CDP, network, scripts, source maps) |
-| `nav` | 25 | 3.3k | Sessions and navigation (open a target, cursors, bytes, segments, byte search) |
-| `runtime` | 12 | 2.8k | Runtime capture and containers (processes, firmware, EVM, application packages) |
-| `formats` | 11 | 2.6k | Go / Rust / WASM / SQLite / Electron fuses / objdump / model weights / `.pyc` / BEAM |
+| `native` | 60 | 8.9k | Native static analysis (pseudocode, assembly, xrefs, annotations, DWARF/ELF deps and unwind tables) |
+| `android` | 41 | 6.5k | Android / ADB / JEB (devices, logs, APKs, Flutter, HarmonyOS, JNI bindings) |
+| `web` | 17 | 5.2k | Web / browsers (CDP, network, scripts, source maps, API contracts, Playwright traces) |
+| `nav` | 25 | 5.1k | Sessions and navigation (open a target, cursors, bytes, segments, byte search) |
+| `formats` | 16 | 4.8k | Go / Rust / WASM / SQLite / Electron fuses / objdump / model weights / `.pyc` / BEAM / `.lnk` / nupkg / NTFS |
+| `runtime` | 16 | 4.5k | Runtime capture and containers (processes, firmware, UEFI, EVM, application packages, release exposure) |
+| `evidence` | 23 | 4.2k | Evidence governance (comparison, verification, residual unknowns, reconstruction ledger, guided flows) |
 | `js` | 13 | 2.6k | JavaScript / Electron application graphs and semantic tracing |
-| `debug` | 20 | 2.2k | Frida / GDB / Rizin / Cutter dynamic debugging |
-| `apple` | 14 | 1.6k | Objective-C / Swift / plist / asset catalogs / dylib resolution |
-| `managed` | 8 | 1.3k | .NET / managed assemblies / managed-native boundaries / Unity IL2CPP |
-| `formats` | 11 | 2.6k | Go / Rust / WASM / SQLite / Electron fuses / objdump / model weights / device tree / `.pyc` / BEAM |
-| `capture` | 6 | 1.1k | PCAP / TShark / sigrok logic signals |
-| `all` | 229 | 34.9k | Everything (equivalent to REA's model-visible set, but slimmer schemas) |
+| `debug` | 20 | 2.5k | Frida / GDB / Rizin / Cutter dynamic debugging |
+| `apple` | 14 | 1.5k | Objective-C / Swift / plist / asset catalogs / dylib resolution |
+| `appbuild` | 10 | 1.5k | Build machines (run an app inside Docker, screenshot/click, checkpoints, export the build env) |
+| `capture` | 6 | 1.4k | PCAP / TShark / sigrok logic signals |
+| `managed` | 8 | 1.2k | .NET / managed assemblies / managed-native boundaries / Unity IL2CPP |
+| `all` | 263 | 49.3k | Everything (equivalent to REA's model-visible set, but with slimmer schemas and descriptions) |
 
 > Bundles overlap (`apple` tools are also in `native`; some `runtime` tools are also in `js`/`web`),
 > so the per-bundle token counts sum to more than `all`.
@@ -186,19 +207,26 @@ Measured on **REA 6.8.0 (229 tools, `lite: "mild"`)**; for older versions see "V
 
 ### Version adaptation (REA 6.5.0 onward)
 
-REA 6.5.0 added three bundles — `debug` / `formats` / `capture`. 6.8.0 has **229 tools** (22 more than
-6.7.0), all of them classified. The 6.8.0 additions are mostly **offline single-file parsers**, filed
-by what the file *is*: PE/ELF/kernel-module/GPU code objects into `native`; Apple `.ips` crash
-reports and read-only `.app` bundles into `apple`; APK signatures into `android`; Unity IL2CPP
-metadata into `managed`; model weights, device-tree blobs, CPython `.pyc` and Erlang BEAM into
-`formats`; whole desktop-application identification into `runtime`; matching two retained function
-inventories into `evidence`; and REA's own runtime limits into `nav`.
+REA 6.5.0 added three bundles — `debug` / `formats` / `capture`. 6.8.0 has 229 tools; 6.10.1 has
+**263**, all classified. The 64 additions in 6.10.x follow the same rule — file them by what the
+file *is*: PE/ELF/kernel build config/DWARF units/ELF dependency and unwind tables into `native`;
+Windows `.lnk`, NuGet `.nupkg`, Maven/Gradle metadata, V8 code caches and NTFS USN journals into
+`formats`; JNI binding comparison into `android`; API contracts and Playwright traces into `web`;
+UEFI firmware/NVRAM and release-exposure audits into `runtime`; static-vs-observed endpoint
+comparison plus the model-facing guidance tools (`guided_workflows` / `search_guidance` /
+`read_guidance_section` / `reset_investigation`) into `evidence`.
+
+**`appbuild` is new in 6.10.0 (10 tools)** and is the only bundle that does not merely read local
+files: it needs Docker and `REA_AGENT_ENV_COMMAND`, downloads installers, actually runs the app and
+mutates its state (screenshots, clicks, typing, checkpoints, environment export). Hence a separate
+bundle, labelled "needs target environment" in the panel rather than mixed in with read-only parsers.
 
 | Bundle | Tools | Contents | Notes |
 | --- | --- | --- | --- |
 | `debug` | 20 | Frida / GDB / Rizin / Cutter dynamic debugging | Needs a live process or device; it mutates target state |
-| `formats` | 11 | Go / Rust / WASM / SQLite / Electron fuses / objdump / model weights / device tree / `.pyc` / BEAM | Some entries need an external toolchain |
+| `formats` | 16 | Go / Rust / WASM / SQLite / Electron fuses / objdump / model weights / device tree / `.pyc` / BEAM / `.lnk` / `.nupkg` / NTFS | Some entries need an external toolchain |
 | `capture` | 6 | PCAP / TShark / sigrok logic signals | Needs TShark 4.x / sigrok-cli installed |
+| `appbuild` | 10 | Build machines (Docker + agentenv: run, screenshot, click, export the env) | Needs Docker and `REA_AGENT_ENV_COMMAND`; downloads installers and mutates app state |
 
 Installing those external tools, and what actually works on Windows, is covered in
 "External tools for debug / formats / capture".
@@ -206,13 +234,12 @@ Installing those external tools, and what actually works on Windows, is covered 
 **Cost varies by version, and it swings both ways**: 6.4.0 was 170 tools / ~49k tokens fully loaded;
 6.7.0 was 207 tools / ~26.9k tokens fully loaded (its `compact` schema profile trimmed far harder —
 the largest tool schemas went from 6–9k characters down to 500–900, so more tools cost less);
-6.8.0 is 229 tools / ~35.5k tokens fully loaded. The trimming did not change again, so the cost
-tracked the tool count back up, and the direct side went from ~53k to ~75k — the saving is still
-about half either way. So don't bake these numbers into assertions or docs — always take them from
-`data/tools-model.json`, and re-run `node src/cli.mjs snapshot` when you switch versions.
+6.8.0 was 229 tools / ~35.5k; 6.10.1 is 263 tools / 49.3k (≈88k direct). So don't bake these
+numbers into assertions or docs — always take them from `data/tools-model.json`, and re-run
+`node src/cli.mjs snapshot` when you switch versions.
 
-**On an older REA**, those three bundles report `0 tools` and are labelled "this REA version does
-not have this bundle" — nothing is broken; the version simply lacks those capabilities.
+**On an older REA**, bundles that version lacks report `0 tools` and are labelled "this REA version
+does not have this bundle" — nothing is broken; the version simply lacks those capabilities.
 
 Bundles are a static list (`src/bundles.mjs`). After a future upgrade, newly added tools that nobody
 classified show up in the `bundles` output's "unassigned" list and in the `node src/cli.mjs status`
@@ -231,7 +258,7 @@ Custom bundles let you group arbitrary tools and then toggle them like a built-i
   from left to right.
 - "Merge whole bundle" adds or removes every tool of a built-in bundle at once.
 - Renaming a bundle keeps its ticks attached to it instead of silently breaking.
-- The filter box at the top narrows by name or description, which helps across 229 tools.
+- The filter box at the top narrows by name or description, which helps across 263 tools.
 
 > Why ticking is primary and dragging is secondary: WCAG 2.5.7 (AA) requires a non-dragging
 > alternative for every drag operation, because a drag-only UI is unusable with a keyboard or on a
@@ -345,7 +372,7 @@ argument. Saving under an existing name overwrites it.
 
 ## Three ways to run it
 
-**A. Gateway mode (recommended)** — only the 5 meta-tools (~624 tok), everything via `call_tool`:
+**A. Gateway mode (recommended)** — only the 5 meta-tools (~627 tok), everything via `call_tool`:
 ```bash
 node src/cli.mjs none
 ```
@@ -403,10 +430,10 @@ node src/cli.mjs classify [--apply] [--set tool=bundle,…]
   main is 2 commits behind origin/main (0 ahead), fast-forwardable
     a18ab29 some new commit
 == REA itself ==
-  installed 6.8.0 (pnpm @ D:/.../rea-agents)
-  npm has nothing newer than 6.8.0
+  installed 6.10.1 (pnpm @ D:/.../rea-agents)
+  npm has nothing newer than 6.10.1
 == tool coverage ==
-  source: live; 229 tools present, 229 classified
+  source: live; 263 tools present, 263 classified
   every tool is classified and no entry is stale.
 ```
 
@@ -483,7 +510,7 @@ because semver's prerelease rule makes a range like `>=0.2.0-rc.1 <0.3.0-0` fail
 `node test/maintenance.test.mjs` recomputes this version by version.
 
 The page is split into **six sections** (a top-level tab bar), and each section brings its own
-sub-menu, filters and pagination — 200+ tools, 12 bundles and any number of presets no longer pile
+sub-menu, filters and pagination — 260+ tools, 13 bundles and any number of presets no longer pile
 up in one long scroll:
 
 | Section | What it holds | Sub-menu / filters / paging |
@@ -513,7 +540,7 @@ Per section:
   row has Load and Delete, and the one in effect is tagged. A preset whose referenced bundles have
   disappeared (deleted custom bundle, or a preset copied from another machine) is flagged on the spot
   instead of silently doing nothing.
-- A "which bundle owns this tool" search box, over 229 tools by name or description.
+- A "which bundle owns this tool" search box, over 263 tools by name or description.
 
 ```bash
 # install into a profile (desktop shown here; web works the same) — dependencies and
@@ -616,7 +643,7 @@ Matching npm scripts: `npm run test:panel` / `test:maintenance` / `test:reload` 
 `test:config` / `probe` / `snapshot` / `check` / `doctor` / `classify`.
 
 None of these assertions hard-code tool counts or total token cost — those drift with the REA version
-(6.4.0 = 170 tools / ~49k tok, 6.7.0 = 207 tools / ~26.9k tok, 6.8.0 = 229 tools / ~35.5k tok).
+(6.4.0 = 170 tools / ~49k tok, 6.7.0 = 207 tools / ~26.9k tok, 6.8.0 = 229 tools / ~35.5k tok, 6.10.1 = 263 tools / 49.3k tok).
 Every baseline derives from the snapshot file.
 
 Before changing code, read [AGENTS.md](AGENTS.md) (Chinese): it records this repo's ten hard
@@ -645,8 +672,8 @@ on) are all recorded in `_Tools/README-rea-target-env.md` with a companion entry
 
 ## Known limitations
 
-- The first handshake pulls REA's full tool table once (229 tools / about 3.3 MB on 6.8.0; handshake
-  + list measured at ~1.5 s here, which depends on the machine and the disk cache — an order of
+- The first handshake pulls REA's full tool table once (263 tools / about 350 KB on 6.10.1; handshake
+  + list measured at ~0.5 s here, which depends on the machine and the disk cache — an order of
   magnitude, not a promise), after which it is cached.
 - Trimming schema keywords makes **pre-call argument validation looser**, so errors surface one step
   later, from REA (as a structured tool error).

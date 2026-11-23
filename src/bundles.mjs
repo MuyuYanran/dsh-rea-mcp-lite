@@ -1,5 +1,6 @@
 // REA MCP 工具的「功能族」划分。
-// 用显式工具名列表（从 REA 实际 tools/list 导出：6.4.0 = 170 个，6.7.0 = 207 个，6.8.0 = 229 个），
+// 用显式工具名列表（从 REA 实际 tools/list 导出：6.4.0 = 170 个，6.7.0 = 207 个，6.8.0 = 229 个，
+// 6.10.1 = 263 个），
 // 便于核对与演进：若 REA 再升级后新增工具，未归族者会在 `bundles` 元工具里以
 // unassigned 形式报出来，也会在 `cli.mjs status` 里提示。
 //
@@ -44,6 +45,12 @@ export const BUNDLES = {
       'decompile_all', 'inspect_byte_entropy', 'inspect_elf_notes', 'inspect_gpu_code_objects',
       'inspect_kernel_module', 'inspect_native_exports', 'inspect_pe_certificates',
       'inspect_pe_imports', 'inspect_pe_load_config',
+      // 6.10.0+ 新增：ELF/PE/Mach-O 的硬化声明、初始化器、DWARF 编译单元、.gnu_debuglink、
+      // .eh_frame 展开表、DT_NEEDED 依赖，以及 Linux 内核镜像的构建配置 —— 全是「读本地文件头，
+      // 不执行、不开反汇编器」，所以和上面那批同族。
+      'inspect_binary_hardening', 'inspect_native_initializers', 'inspect_dwarf_units',
+      'inspect_elf_debug_link', 'inspect_elf_unwind_ranges', 'inspect_elf_dependencies',
+      'inspect_kernel_build_config',
     ],
   },
   apple: {
@@ -88,6 +95,9 @@ export const BUNDLES = {
       'compare_web_captures', 'compare_web_screenshots', 'capture_web_screenshot',
       'capture_browser_scenario', 'trace_web_source_location', 'trace_web_module_imports',
       'export_web_scripts', 'analyze_web_bundle', 'list_browser_targets',
+      // 6.10.0+ 新增：离线读 OpenAPI/GraphQL SDL 的接口契约；离线读 Playwright trace ZIP。
+      // 两者都是「不联网、不重放」，但仍属于网页/浏览器侧的证据来源。
+      'inspect_api_contract', 'inspect_playwright_trace',
     ],
   },
   android: {
@@ -108,6 +118,8 @@ export const BUNDLES = {
       'identify_flutter_build', 'inspect_dart_aot', 'project_harmony_application_graph',
       // 6.8.0+ 新增：APK v1/v2/v3 签名与轮换谱系（不执行 Android 代码）
       'inspect_apk_signature',
+      // 6.10.0+ 新增：DEX 里的 native 声明 ↔ Java_* 导出/JNINativeMethod 的静态绑定（不加载 .so）
+      'inspect_android_jni_bindings',
     ],
   },
   debug: {
@@ -136,6 +148,10 @@ export const BUNDLES = {
       'inspect_with_objdump',
       // 6.8.0+ 新增：语言/容器专项 —— 模型权重、设备树 blob、CPython .pyc、Erlang BEAM
       'inspect_devicetree', 'inspect_erlang_beam', 'inspect_model_artifact', 'inspect_python_pyc',
+      // 6.10.0+ 新增：更多「读一个容器文件」的专项 —— Windows .lnk 快捷方式、NuGet .nupkg、
+      // Maven pom.xml / Gradle .module、V8 字节码缓存（bytenode .jsc）、NTFS USN 日志。
+      'inspect_windows_shortcut', 'inspect_nuget_nupkg', 'inspect_maven_gradle_metadata',
+      'inspect_v8_code_cache', 'inspect_ntfs_journal',
     ],
   },
   capture: {
@@ -157,6 +173,11 @@ export const BUNDLES = {
       'find_changed_behavior', 'correlate_static_and_runtime',
       // 6.8.0+ 新增：把抓包 Evidence 打成环境包；按符号/字节匹配两份函数清单
       'export_environment_bundle', 'match_native_functions',
+      // 6.10.0+ 新增：静态 JS 端点 ↔ HAR 实发请求的对账；REA 自带工作流的检索与读取
+      // （guidance 是「结论怎么组织」的文档，属于证据治理而不是目标观测）；以及丢弃
+      // 已保留 Evidence / Unknown 修订历史的重置动作。
+      'compare_static_and_observed_endpoints', 'search_guidance', 'guided_workflows',
+      'read_guidance_section', 'reset_investigation',
     ],
   },
   runtime: {
@@ -168,6 +189,21 @@ export const BUNDLES = {
       'project_android_application_graph', 'project_managed_application_graph',
       // 6.8.0+ 新增：桌面应用目录的整体识别（.NET / Unity / Unreal / Godot / GameMaker / Electron）
       'inspect_desktop_application',
+      // 6.10.0+ 新增：UEFI 固件卷/FFS/区段映射与抽取、AMI NVAR 变量表、发布物的静态暴露面审计
+      'inspect_uefi_firmware', 'extract_uefi_firmware', 'inspect_uefi_nvram', 'audit_release_exposure',
+    ],
+  },
+  appbuild: {
+    label: '应用构建捕获（Docker / agentenv）',
+    hint: '在 Docker 里起一台构建机、装上目标应用、抓它的种子态与任务终态，最后导出成 agentenv 应用包。REA 6.10.0 起新增，需要 Docker 与 REA_AGENT_ENV_COMMAND，所以单独成族：其余各族都只读本地文件，这一族会下载安装包、跑应用、改它的状态。',
+    tools: [
+      // 桌面子代理：操作构建机
+      'start_build_computer', 'act_on_build_computer', 'close_build_computer',
+      // 捕获流程：开始抓 → 打检查点 → 停止 → 导出 → 校验/量化
+      'start_build_capture', 'mark_build_checkpoint', 'stop_build_capture',
+      'export_build_environment', 'check_build_task', 'measure_build_task',
+      // 许可同意留痕：安装器弹 licence 时，用户口头接受后由工具代记
+      'record_build_consent',
     ],
   },
 };

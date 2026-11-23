@@ -225,8 +225,18 @@ class ReaProxy {
     // 热重启会换掉 this.child；旧进程的 exit/error 回调必须认自己是哪一代，
     // 否则它退出时会把新进程的状态改写成「已退出」。
     const isCurrent = () => this.child === child;
+    // REA 起不来时通常只往 stderr 写一行就退出（典型：engines 拒绝当前 Node），
+    // stdout 一个字节都没有。留一段尾巴，让 initialize 的失败原因不再只是一个退出码。
+    let stderrTail = '';
+    const stderrHint = () => {
+      const text = stderrTail.trim();
+      return text ? `：${text.slice(-500)}` : '';
+    };
     child.stdout.on('data', makeLineReader((msg) => { if (isCurrent()) this.onChildMessage(msg); }));
-    child.stderr.on('data', (chunk) => process.stderr.write(`[rea] ${chunk}`));
+    child.stderr.on('data', (chunk) => {
+      stderrTail = (stderrTail + chunk).slice(-2000);
+      process.stderr.write(`[rea] ${chunk}`);
+    });
     child.on('error', (error) => {
       if (!isCurrent()) return;
       this.childError = `无法启动 REA：${error.message}`;
@@ -235,7 +245,8 @@ class ReaProxy {
     });
     child.on('exit', (code, signal) => {
       if (!isCurrent()) return; // 主动重启导致的旧进程退出，不算错误
-      this.childError = this.childError ?? `REA 进程退出（code=${code}${signal ? `, signal=${signal}` : ''}）`;
+      this.childError = this.childError
+        ?? `REA 进程退出（code=${code}${signal ? `, signal=${signal}` : ''}）${stderrHint()}`;
       log(this.childError);
       for (const { reject } of this.pending.values()) reject(new Error(this.childError));
       this.pending.clear();

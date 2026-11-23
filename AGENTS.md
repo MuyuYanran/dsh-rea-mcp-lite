@@ -8,9 +8,9 @@
 
 ## 一、这个仓库到底在解决什么问题
 
-REA（`rea-agents`）是一个 MCP 服务器，提供 229 个逆向工程工具（6.8.0）。直连它，模型每次都要吃掉约 75k token 的工具定义。本仓库是一个 **stdio MCP 代理**，把「工具定义」变成按需加载：默认只暴露 5 个元工具（约 624 tok），其余工具随时可通过 `call_tool` 调用。
+REA（`rea-agents`）是一个 MCP 服务器，提供 263 个逆向工程工具（6.10.1）。直连它，模型每次都要吃掉约 88k token 的工具定义。本仓库是一个 **stdio MCP 代理**，把「工具定义」变成按需加载：默认只暴露 5 个元工具（约 627 tok），其余工具随时可通过 `call_tool` 调用。
 
-核心设计取舍是 **按需暴露（progressive disclosure），不是压缩 schema**。理由在 README 的「为什么不是压缩 schema」一节，实测数据是：REA 报文里 91.3% 是 `outputSchema`，而它根本不进模型上下文。别再把精力花在砍 schema 上。
+核心设计取舍是 **按需暴露（progressive disclosure），不是压缩 schema**。理由在 README 的「为什么不是压缩 schema」一节。注意这个论证在 6.10 之后换了依据：6.10 起 `outputSchema` 默认不发（`REA_MCP_OUTPUT_SCHEMA_PROFILE` 默认 `off`，263 个工具里 0 个带它），所以报文里 89.9% 都是**会进上下文**的部分；实测各手段收益是「把描述压成一句省 35%、只裁 schema 省 8.7%」，而省不掉的是「每个工具的存在成本」。别再把精力花在砍 schema 上。
 
 架构一句话：
 
@@ -33,8 +33,9 @@ DSH ──stdio──> src/proxy.mjs ──stdio──> rea.mjs mcp（子进程�
 | 6.4.0 | 170 | ~49k tok |
 | 6.7.0 | 207 | ~26.9k tok |
 | 6.8.0 | 229 | ~35.5k tok |
+| 6.10.1 | 263 | 49.3k tok |
 
-6.4.0 → 6.7.0 工具多了 37 个，成本反而降了 44%——因为 6.7.0 的 `compact` schema profile 裁得更狠（最大的几个工具 schema 从 6–9k 字符压到 500–900）。我为此白查了一轮「快照生成是不是有 bug」。6.8.0 裁剪强度没再变，成本跟着工具数涨回去（+32%），所以「工具多了成本反而降」不是规律，只是那一次的事实。
+6.4.0 → 6.7.0 工具多了 37 个，成本反而降了 44%——因为 6.7.0 的 `compact` schema profile 裁得更狠（最大的几个工具 schema 从 6–9k 字符压到 500–900）。我为此白查了一轮「快照生成是不是有 bug」。6.8.0 裁剪强度没再变，成本跟着工具数涨回去（+32%）；6.10.1 工具再多 34 个、成本继续涨（49.3k）。所以「工具多了成本反而降」不是规律，只是那一次的事实。
 
 **正确做法**：一切以 `data/tools-model.json` 为准，测试从它派生基准。参见 `test/plugin.test.mjs` 里的写法——那里曾经写死 `49k`、`99%`、`170`，升级后三个断言全红，而那是版本演进不是回归。
 
@@ -219,7 +220,7 @@ process.env.REA_LITE_DATA_DIR = <同一个临时目录>        // ← 少了这�
 
 ```bash
 node test/plugin.test.mjs    # 91 项：假 Cordis 上下文驱动面板 API + 渲染设置页（不起 REA）
-node test/maintenance.test.mjs # 193 项：归类打分、追加归类、工具覆盖、版本比较、临时真仓库的 git 快进、预设、预设独立存储、DSH 内核兼容声明、更新路径的命令执行、面板新接口
+node test/maintenance.test.mjs # 198 项：归类打分、追加归类、工具覆盖、版本比较、临时真仓库的 git 快进、预设、预设独立存储、DSH 内核兼容声明、更新路径的命令执行、探针提前退出、面板新接口
 node test/panel-render.test.mjs # 68 项：最小 React 运行时重渲染整页（plugin.test.mjs 只覆盖首屏）
 node test/probe.mjs          # 28 项：真代理 + 真 REA，握手/元工具/转发/热加载/自定义族/预设
 node test/reload-child.mjs   # 6 项：改 child.env → 重启 → 重新握手 → 重取工具 → 通知客户端
@@ -265,6 +266,7 @@ node e2e-check.mjs           # 9 项：真实代理 → 真实 REA → 真实外
 | 升级插件后界面文案怎么切都还是中文 | 客户端半读 `locale.getLocale().id`，而 `LocaleSnapshot` 的字段是 `active` | 已修：读 `active` 并保留 `id` 回退；`node test/panel-render.test.mjs` 的「跟随宿主语言」一节按渲染结果断言 |
 | 内核发新版后要求改兼容范围 | semver 的预发布规则：没有同 `major.minor.patch` 三元组的预发布界就判不满足 | 按 0.2.x 每条预发布线加一段 `>=x.y.z-0 <下一段`，同时把版本加进维护测试的 `claimed` 列表（见第 10 条） |
 | `update-rea --apply` 报「安装失败：」后面什么都没有，而手工跑同一个命令却能装上 | Windows 上 pnpm/npm 是 `.cmd` 垫片，`spawn(..., {shell:false})` 起不来；失败只走 `error` 事件，stdout/stderr 全空，而报错只取了后两者 | 已修：包管理器走 shell（且命令行拼成一个字符串，避开 Node 的 DEP0190），并把 `result.error` 一起报出来；`test/maintenance.test.mjs` 的「更新路径的命令执行」一节钉住这两点 |
+| 面板/CLI 报「REA 工具列表超时」，而 REA 手工跑一下就退 | REA 6.10+ 的 `engines` 卡 Node 版本（实测 `^22.23.4 \|\| ^24.22.1 \|\| >=26.12.1`），DSH 内置 node 24.21.0 不满足；REA 只往 stderr 写一行就 exit 1，stdout 一个字节都没有 | 已修：探针接 `close` 事件并把 stderr 尾巴带进错误（`test/maintenance.test.mjs` 的「探针：子进程提前退出」）；真要跑 REA 就换 node（`child.command` 指向 `>=26.12.1`），别再等超时 |
 
 ---
 

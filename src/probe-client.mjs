@@ -32,6 +32,16 @@ export function probeTools(childConfig, opts = {}) {
     let seq = 0;
     let buffer = '';
     let settled = false;
+    // 子进程的 stderr 只留末尾一段：失败时它是唯一的线索来源，但整段可能很长。
+    let stderrTail = '';
+    const STDERR_TAIL = 2000;
+    const noteStderr = (text) => {
+      stderrTail = (stderrTail + text).slice(-STDERR_TAIL);
+    };
+    const stderrHint = () => {
+      const text = stderrTail.trim();
+      return text ? `：${text}` : '（stderr 为空）';
+    };
     const finish = (error, value) => {
       if (settled) return;
       settled = true;
@@ -39,9 +49,23 @@ export function probeTools(childConfig, opts = {}) {
       try { child.kill(); } catch { /* 已经退出 */ }
       error ? reject(error) : resolve(value);
     };
-    const timer = setTimeout(() => finish(new Error(`REA 工具列表超时（${timeoutMs}ms）`)), timeoutMs);
+    const timer = setTimeout(
+      () => finish(new Error(`REA 工具列表超时（${timeoutMs}ms）${stderrHint()}`)),
+      timeoutMs,
+    );
     child.on('error', (error) => finish(new Error(`无法启动 REA：${error.message}`)));
-    child.stderr.on('data', (chunk) => opts.onStderr?.(chunk.toString()));
+    // 子进程自己先退出：不发 stdout 也不报错，最常见的成因是启动前的环境门槛
+    // （例：REA 6.10 的 engines 不接受当前 Node，只往 stderr 写一行就 exit 1）。
+    // 不接这个事件的话，调用方只会拿到一个「超时」，真相全丢在 stderr 里。
+    child.on('close', (code, signal) => {
+      const how = signal ? `被信号 ${signal} 终止` : `退出码 ${code}`;
+      finish(new Error(`REA 子进程${how}，没有回应握手${stderrHint()}`));
+    });
+    child.stderr.on('data', (chunk) => {
+      const text = chunk.toString();
+      noteStderr(text);
+      opts.onStderr?.(text);
+    });
 
     const send = (method, params, timeout = timeoutMs) => new Promise((res, rej) => {
       const id = ++seq;

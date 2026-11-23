@@ -41,10 +41,11 @@ const DEFAULT_REGISTRY = 'https://registry.npmjs.org/rea-agents';
  * 需要额外准备或风险较高的功能族，面板上单独标注。
  *
  * 这些族不是「加载了就能用」：动态调试要求目标进程/设备已就绪、且会改目标状态；
- * 抓包与信号分析要求本机装了 TShark / sigrok-cli；格式专项里 objdump 也依赖外部工具链。
+ * 抓包与信号分析要求本机装了 TShark / sigrok-cli；格式专项里 objdump 也依赖外部工具链；
+ * 应用构建捕获要 Docker + agentenv，且会下载安装包、真的把应用跑起来改它的状态。
  * 标出来是为了避免用户勾了 debug 却发现调不动，还以为网关坏了。
  */
-const RISKY_BUNDLES = new Set(['debug', 'capture', 'formats']);
+const RISKY_BUNDLES = new Set(['debug', 'capture', 'formats', 'appbuild']);
 
 // ── 网关定位与模块加载 ───────────────────────────────────────────────────────
 

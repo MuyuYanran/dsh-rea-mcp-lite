@@ -803,7 +803,7 @@ console.log('\nDSH 内核兼容声明');
 
   // 已声明的内核版本：0.2.0 之后每一条线都要在这里出现，新的预发布线出现时**主动**加进来，
   // 并确认两个范围都收得住 —— 忘了加，就是这次要防的那种「静默不兼容」。
-  const claimed = ['0.1.6-alpha.1', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.0', '0.2.1-alpha.3', '0.2.1-rc.2', '0.2.1-rc.5', '0.2.1', '0.2.2-alpha.2', '0.2.2', '0.2.9'];
+  const claimed = ['0.1.6-alpha.1', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.0', '0.2.1-alpha.3', '0.2.1-rc.2', '0.2.1-rc.5', '0.2.1', '0.2.2-alpha.2', '0.2.2-rc.5', '0.2.2', '0.2.9'];
   const refused = ['0.1.5', '0.3.0-0', '0.3.0-rc.1', '0.3.0', '1.0.0'];
 
   const peerMisses = claimed.filter((version) => !satisfiesRange(version, peerRange));
@@ -873,6 +873,68 @@ console.log('\n更新路径的命令执行');
   // 起不来的命令：error 必须有内容，否则调用方只能打印一个空字符串。
   const missing = await runAsync('rea-lite-definitely-not-a-command', [], { shell: false, timeoutMs: 5000 });
   check('命令拉不起来时 runAsync 交出 error（不是空串）', missing.ok === false && typeof missing.error === 'string' && missing.error !== '', missing.error);
+}
+
+// ── 14. 探针：子进程先退出时必须说出原因 ────────────────────────────────────
+//
+// 2026-11-23 实测踩到：REA 6.10.1 的 engines 只接受 `^22.23.4 || ^24.22.1 || >=26.12.1`，
+// 而 DSH 内置 node 是 24.21.0 —— REA 连 stdout 都不写就 exit 1（stderr 只有一行说明）。
+// 探针原先只等 `server/discover`，于是面板和 CLI 一起报「超时」，把「Node 版本太旧」
+// 这条唯一的线索吞掉了。这一节钉住「子进程提前退出 → 错误里必须带上退出码和 stderr」。
+
+console.log('\n探针：子进程提前退出');
+{
+  const { probeTools } = await load('src/probe-client.mjs');
+  const script = path.join(tmp, 'dies-before-handshake.mjs');
+  fs.writeFileSync(
+    script,
+    `process.stderr.write('boom: engine gate refused this runtime\\n');\nprocess.exit(1);\n`,
+    'utf8',
+  );
+  const started = Date.now();
+  let error = null;
+  try {
+    await probeTools({ command: process.execPath, args: [script] }, { timeoutMs: 20000 });
+  } catch (caught) {
+    error = caught;
+  }
+  const message = String(error?.message ?? '');
+  check('提前退出被判为失败（不是一直等到超时）', error !== null, message);
+  check('错误里带退出码', /退出码/.test(message), message);
+  check('错误里带 stderr 原文', /boom: engine gate refused/.test(message), message);
+  // 超时是 20s；提前退出必须远快于此，否则等于没修。
+  check('没有白等满超时', Date.now() - started < 15000, `${Date.now() - started}ms`);
+
+  // 反向：能正常握手的子进程不能被这条新路径误杀。
+  // 这里用一个自造的最小 MCP 服务端（不碰真实 REA，也不依赖本机装了 REA）：
+  // 它只实现 server/discover 与 tools/list 两跳，正好覆盖探针的 modern 分支。
+  const stub = path.join(tmp, 'stub-mcp-server.mjs');
+  fs.writeFileSync(
+    stub,
+    [
+      "import { createInterface } from 'node:readline';",
+      "const rl = createInterface({ input: process.stdin });",
+      "const TOOLS = [{ name: 'stub_one' }, { name: 'stub_two' }];",
+      "rl.on('line', (line) => {",
+      "  const text = line.trim();",
+      "  if (text === '') return;",
+      "  let msg; try { msg = JSON.parse(text); } catch { return; }",
+      "  if (msg.id === undefined) return;",
+      "  const respond = (result) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result })}\\n`);",
+      "  if (msg.method === 'server/discover') respond({ serverInfo: { name: 'stub', version: '0.0.0' } });",
+      "  else if (msg.method === 'tools/list') respond({ tools: TOOLS, resultType: 'complete', ttlMs: 0, cacheScope: 'private' });",
+      "  else respond({});",
+      "});",
+    ].join('\n'),
+    'utf8',
+  );
+  const live = await probeTools({ command: process.execPath, args: [stub] }, { timeoutMs: 20000 })
+    .catch((caught) => caught);
+  check(
+    '反向：子进程握完手后正常退出，不会被 close 事件误判成失败',
+    !(live instanceof Error) && Array.isArray(live?.tools) && live.tools.length === 2,
+    live instanceof Error ? live.message : `${live?.tools?.length} 个工具`,
+  );
 }
 
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 清理失败不影响结论 */ }

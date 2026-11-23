@@ -21,6 +21,23 @@ const TEST_DATA_DIR = path.join(HERE, 'probe-data');
 /** 元工具个数从定义处派生，不写死——加元工具时测试不该红。 */
 const META_COUNT = META_TOOLS.length;
 const META_NAMES_LIST = META_TOOLS.map((t) => t.name);
+/**
+ * 族内的工具个数从快照派生。
+ *
+ * 这里曾经写死 `META_COUNT + 15`（web 族在 REA 6.8.0 是 15 个），6.10.1 涨到 17 个就红了 ——
+ * 那是版本演进，不是回归。快照是本仓库唯一权威（见 AGENTS.md 第 1 条）。
+ */
+const SNAPSHOT_TOOLS = (() => {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'data', 'tools-model.json'), 'utf8'));
+    return Array.isArray(raw.tools) ? raw.tools : [];
+  } catch {
+    return [];
+  }
+})();
+const snapshotBundleCount = (id) => (SNAPSHOT_TOOLS.length === 0
+  ? null
+  : SNAPSHOT_TOOLS.filter((t) => Array.isArray(t.bundles) && t.bundles.includes(id)).length);
 
 /**
  * 测试用配置：默认值里**没有**能直接跑的 REA 路径（仓库不携带本机绝对路径），
@@ -154,7 +171,12 @@ try {
 
   const list2 = await client.request('tools/list');
   const names2 = (list2.result?.tools ?? []).map((t) => t.name);
-  check('web 族被加载后工具数 = 元工具 + web 族', names2.length === META_COUNT + 15, `${names2.length} 个：${names2.filter((n) => !names1.includes(n)).join(', ')}`);
+  const webCount = snapshotBundleCount('web');
+  check(
+    'web 族被加载后工具数 = 元工具 + web 族',
+    webCount !== null && names2.length === META_COUNT + webCount,
+    `${names2.length} 个（快照 web 族 ${webCount ?? '不可用'}）：${names2.filter((n) => !names1.includes(n)).join(', ')}`,
+  );
   check('web 族工具确实在里面', names2.includes('inspect_web_page') && names2.includes('analyze_web_bundle'));
   console.log(`  加载 web 族后上下文成本：~${estimateTokens(list2.result.tools)} tok`);
 
