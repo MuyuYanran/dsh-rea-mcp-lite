@@ -529,7 +529,7 @@ dsh plugin --profile desktop add "https://github.com/MuyuYanran/dsh-rea-mcp-lite
 
 ```bash
 node test/probe.mjs         # 32 项集成测试：握手 / 元工具 / 搜索 / 转发 / 热加载 / 热卸载 / 全量 / 自定义族 / 预设 / 外部工具位置
-node test/plugin.test.mjs   # 112 项插件自检：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
+node test/plugin.test.mjs   # 121 项插件自检：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
 node test/maintenance.test.mjs # 198 项：归类打分 / 追加归类 / 工具覆盖 / 版本比较 / 临时真仓库的 git 快进 / 预设 / 预设独立存储 / DSH 内核兼容声明 / 面板新接口
 node test/panel-render.test.mjs # 88 项：用最小 React 运行时真的重渲染设置页（含「工具位置」「更新与体检」「预设」「跟随宿主语言」各分支）
 node test/panel-http.test.mjs # 15 项：真 node:http 服务器 + 真 fetch 打面板接口（含中文/空格路径、坏 JSON、越权键）
@@ -564,11 +564,20 @@ node src/cli.mjs toolchains clear REA_TSHARK_COMMAND
 固件与系统（dconf / xprop / unblob / WABT / wakaru / swiftc）、受限执行与构建（agentenv / docker / pwntools / 五个 prlimit）、
 浏览器（Chromium）。
 
-三条设计约束：
+四条设计约束：
 
 - **只认目录里的键**。不在 `src/toolchains.mjs` 名单里的变量一律拒绝 —— 否则这个回环面板就是任意环境注入入口。
 - **探测不执行程序**。`stat` + `PATH` 查找就够回答「这个路径对不对」；跑一遍才能确认可用，等于把面板变成命令执行器。
 - **存的时候不做存在性校验**。可以先填好、稍后再装；探测结果只是提示，不阻止保存。但 URL 类键会校验协议（只收 http/https）。
+- **保存前按 REA 自己的 schema 预检格式**。这条是踩出来的：REA 的 `environmentSchema` 是**整体校验**，
+  一个键不合格就 `ConfigurationError` + `exit 1`，263 个工具一个都不出来 —— 不是「那个工具不可用」。
+  实测把 `REA_GHIDRA_CHECKPOINT_DIR` 填成 `D:\…` 就直接把 REA 拒了：
+  `REA configuration is invalid: REA_GHIDRA_CHECKPOINT_DIR: must be an absolute POSIX directory path.`
+
+  所以 `setToolchains` 会先按同一套规则拦：绝对路径类（`REA_IDA_MCP_CONFIG`、`REA_ILSPY_CMD_PATH`、
+  `REA_GHIDRA_NATIVEAOT_JAR`…）、`.gpr` 项目标记（`REA_GHIDRA_PROJECT_PATH`）、POSIX-only 目录
+  （`REA_GHIDRA_CHECKPOINT_DIR`）、loopback + `/mcp` 的 JEB 地址，以及**跨键互斥**
+  （检查点目录不能与已有项目 / NativeAOT 插件同时设置）。任何一条不满足就整批不写，并说明原因。
 
 **REA 内部没有「扫描全部外部工具」的能力**：可用性是运行时逐个族判定的，失败就报 `capability_unavailable`。
 所以「这台机器到底缺什么」只能由网关自己算，`data/tools-model.json` 也回答不了这个问题。

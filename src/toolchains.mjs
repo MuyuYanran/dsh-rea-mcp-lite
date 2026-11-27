@@ -5,12 +5,18 @@
 // capability_unavailable），这个模块把它们变成一份可枚举、可探测、可校验的目录，
 // 让面板能「列出来、点着选、保存前就知道对不对」。
 //
-// 两个约束：
+// 三个约束：
 //   1. 这里只收「位置」类变量。协议档位（REA_MCP_*）、预算调优（REA_JADX_HEAP_MIB 之类）、
 //      运行期内部变量（REA_SOCKET / REA_TOKEN …）一律不在目录里 —— 那些不是「工具在哪」，
 //      让它们出现在这个页面只会诱导用户填坏。
 //   2. 探测只做只读检查（stat + PATH 查找），绝不执行用户填的程序。
 //      「探测这个 exe 是否可用」如果靠跑它，等于把面板变成任意命令执行入口。
+//   3. 保存时要按 REA 自己的 zod schema 预检（见 CONSTRAINTS）。这不是洁癖：
+//      REA 的 environmentSchema 是「一个键不合格就整体 ConfigurationError」，
+//      进程直接 exit 1，**263 个工具一个都不出来**。实测踩过：
+//      REA_GHIDRA_CHECKPOINT_DIR 填 D:\... 会让 REA 报
+//      "must be an absolute POSIX directory path" 并拒绝启动。
+//      所以宁可在这里拒存，也不能让它落到 child.env 里。
 import fsDefault from 'node:fs';
 import pathDefault from 'node:path';
 
@@ -41,17 +47,17 @@ export const TOOLCHAINS = [
   { env: 'REA_CUTTER_BRIDGE_DIR', group: 'disasm', kind: 'dir', label: 'Cutter 桥接目录', hint: 'Cutter 的 Python 桥接脚本目录（Cutter 2.4.1 是唯一可用版本）', hintEn: 'Folder holding the Cutter Python bridge scripts (Cutter 2.4.1 is the only working release)' },
 
   // ── 反编译器与 IDE ───────────────────────────────────────────
-  { env: 'REA_GHIDRA_PROJECT_PATH', group: 'decompiler', kind: 'dir', label: 'Ghidra 项目', hint: '已有 Ghidra 项目路径；填了就复用，不重新导入', hintEn: 'An existing Ghidra project path; reused instead of importing afresh' },
-  { env: 'REA_GHIDRA_CHECKPOINT_DIR', group: 'decompiler', kind: 'dir', label: 'Ghidra 检查点目录', hint: '反编译检查点落盘位置', hintEn: 'Where decompile checkpoints are written' },
-  { env: 'REA_GHIDRA_NATIVEAOT_JAR', group: 'decompiler', kind: 'file', label: 'NativeAOT 插件 jar', hint: 'Ghidra 的 NativeAOT 分析插件', hintEn: 'The Ghidra NativeAOT analyzer plugin' },
-  { env: 'REA_IDA_MCP_CONFIG', group: 'decompiler', kind: 'file', label: 'IDA MCP 注册表', hint: '上游 IDA MCP 的 JSON 注册文件', hintEn: 'JSON registration file of the upstream IDA MCP server' },
-  { env: 'REA_JEB_MCP_URL', group: 'decompiler', kind: 'url', label: 'JEB MCP 地址', hint: '默认 http://127.0.0.1:8425/mcp；只校验形状，不连', hintEn: 'Defaults to http://127.0.0.1:8425/mcp; shape-checked only, never dialled' },
+  { env: 'REA_GHIDRA_PROJECT_PATH', group: 'decompiler', kind: 'file', label: 'Ghidra 项目', hint: '已解包的 .gpr 项目标记文件（.gzf 要先还原成 .grez 再展开）；不能与检查点目录或 NativeAOT 插件同时填', hintEn: 'An expanded .gpr project marker (restore .grez first; a .gzf is a packed program, not a project); cannot be combined with the checkpoint dir or the NativeAOT plugin', require: { absolute: true, suffix: ['.gpr'] }, exclusive: ['REA_GHIDRA_CHECKPOINT_DIR', 'REA_GHIDRA_NATIVEAOT_JAR'] },
+  { env: 'REA_GHIDRA_CHECKPOINT_DIR', group: 'decompiler', kind: 'dir', label: 'Ghidra 检查点目录', hint: '反编译检查点落盘位置；REA 只接受 POSIX 绝对路径，且不能与已有项目或 NativeAOT 插件同时填', hintEn: 'Where decompile checkpoints are written; REA only accepts an absolute POSIX path, and it cannot be combined with an existing project or the NativeAOT plugin', require: { posixDir: true }, exclusive: ['REA_GHIDRA_PROJECT_PATH', 'REA_GHIDRA_NATIVEAOT_JAR'] },
+  { env: 'REA_GHIDRA_NATIVEAOT_JAR', group: 'decompiler', kind: 'file', label: 'NativeAOT 插件 jar', hint: 'Ghidra 的 NativeAOT 分析插件；NativeAOT 恢复只在 Linux 验证过，一般留空', hintEn: 'The Ghidra NativeAOT analyzer plugin; NativeAOT recovery is verified on Linux only, so this is normally blank', require: { absolute: true }, exclusive: ['REA_GHIDRA_PROJECT_PATH', 'REA_GHIDRA_CHECKPOINT_DIR'] },
+  { env: 'REA_IDA_MCP_CONFIG', group: 'decompiler', kind: 'file', label: 'IDA MCP 注册表', hint: '上游 IDA MCP 的 JSON 注册文件', hintEn: 'JSON registration file of the upstream IDA MCP server', require: { absolute: true } },
+  { env: 'REA_JEB_MCP_URL', group: 'decompiler', kind: 'url', label: 'JEB MCP 地址', hint: '默认 http://127.0.0.1:8425/mcp；只认 loopback 主机与 /mcp 路由', hintEn: 'Defaults to http://127.0.0.1:8425/mcp; only literal loopback hosts and the /mcp route are accepted', require: { jebUrl: true } },
   { env: 'REA_KUNA_COMMAND', group: 'decompiler', kind: 'command', label: 'kuna', hint: 'kuna 反编译器可执行文件', hintEn: 'The kuna decompiler executable' },
   { env: 'REA_KUNA_CACHE_DIR', group: 'decompiler', kind: 'dir', label: 'kuna 缓存目录', hint: 'kuna 工程缓存位置', hintEn: 'Where kuna caches its projects' },
   { env: 'REA_MANAGED_LINUX_HOPPER_LAUNCHER', group: 'decompiler', kind: 'command', label: 'Hopper 启动器', hint: '托管代码（.NET）在 Linux 上走 Hopper 时的启动器', hintEn: 'Launcher used for managed (.NET) code through Hopper on Linux' },
 
   // ── 托管代码与移动端 ─────────────────────────────────────────
-  { env: 'REA_ILSPY_CMD_PATH', group: 'managed', kind: 'command', label: 'ILSpy', hint: 'ILSpy 命令行；.NET 程序集反编译', hintEn: 'ILSpy command line; decompiles .NET assemblies' },
+  { env: 'REA_ILSPY_CMD_PATH', group: 'managed', kind: 'command', label: 'ILSpy', hint: 'ILSpy 命令行；.NET 程序集反编译。必须是绝对路径（裸命令名会被 REA 拒绝）', hintEn: 'ILSpy command line; decompiles .NET assemblies. Must be an absolute path (REA rejects a bare command name)', require: { absolute: true } },
   { env: 'REA_JADX_MCP_JAR', group: 'managed', kind: 'file', label: 'jadx MCP jar', hint: 'jadx 的 MCP 插件 jar', hintEn: 'The jadx MCP plugin jar' },
   { env: 'REA_APKTOOL_COMMAND', group: 'managed', kind: 'command', label: 'apktool', hint: 'APK 解包与重打包', hintEn: 'APK unpacking and repacking' },
   { env: 'REA_BINWALK_COMMAND', group: 'managed', kind: 'command', label: 'binwalk', hint: '固件与镜像里的内嵌文件系统', hintEn: 'Embedded filesystems inside firmware and images' },
@@ -101,6 +107,81 @@ function looksLikePath(value) {
 }
 
 /**
+ * 按 REA 自己的 schema 预检一个值。返回 null 表示通过，否则返回给人看的原因。
+ *
+ * 为什么必须在这里做：REA 的 environmentSchema 是一个整体 zod 对象，
+ * 任何一个键不合格 → ConfigurationError → 进程 exit 1 → 263 个工具全没。
+ * 也就是说「面板放行了一个格式不对的值」的代价不是「那个工具不可用」，
+ * 而是「整个 REA 不可用」。这不是可以留给运行时去报的错。
+ *
+ * 规则逐条对应 REA 源码（rea-agents 6.10.1，
+ * `dist/cli-runtime/environment-BysPqLj9.js` 的 environmentSchema 与
+ * `dist/config/jebMcpEndpoint.js` 的 parseJebMcpEndpoint）：
+ *   - absolute  → node:path 的 isAbsolute（原值直接用，不做 win32/posix 混判）
+ *   - posixDir  → value.startsWith("/") && !value.includes("\0")
+ *   - jebUrl    → http(s) + 字面 loopback（127.0.0.1 / [::1]）+ 无凭据 + /mcp + 无 query/fragment
+ *   - suffix    → 文件后缀白名单
+ *
+ * @returns {string|null}
+ */
+export function constraintViolation(def, value, platform = process.platform) {
+  const rule = def.require;
+  if (rule === undefined) return null;
+  const text = String(value);
+
+  if (rule.posixDir === true) {
+    if (!text.startsWith('/') || text.includes('\u0000')) {
+      return 'REA 只接受 POSIX 绝对路径（以 / 开头）；Windows 盘符路径会让 REA 拒绝启动，请留空';
+    }
+    return null;
+  }
+
+  if (rule.absolute === true) {
+    // 用目标平台语义判：Win32 下 D:\x 与 \\srv\x 都算绝对，/x 不算。
+    const absolute = platform === 'win32'
+      ? /^[a-zA-Z]:[\\/]/.test(text) || text.startsWith('\\\\') || /^\/[/\\]/.test(text)
+      : text.startsWith('/');
+    if (!absolute) {
+      return '这里必须是绝对路径（相对路径会被 REA 拒绝，并连带整个服务起不来）';
+    }
+  }
+
+  if (Array.isArray(rule.suffix) && rule.suffix.length > 0) {
+    const lower = text.toLowerCase();
+    const wanted = rule.suffix.map((suffix) => String(suffix).toLowerCase());
+    if (!wanted.some((suffix) => lower.endsWith(suffix))) {
+      return `这里要填 ${rule.suffix.join(' / ')} 文件`;
+    }
+  }
+
+  if (rule.jebUrl === true) {
+    let parsed = null;
+    try {
+      parsed = new URL(text);
+    } catch {
+      return '不是合法的绝对 http(s) URL';
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return `只支持 http/https，这里是 ${parsed.protocol}`;
+    }
+    if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== '[::1]') {
+      return '主机必须是字面 loopback（127.0.0.1 或 [::1]）';
+    }
+    if (parsed.username !== '' || parsed.password !== '') {
+      return 'URL 里不能带凭据';
+    }
+    if (parsed.pathname !== '/mcp' && parsed.pathname !== '/mcp/') {
+      return '路由必须是 /mcp';
+    }
+    if (parsed.search !== '' || parsed.hash !== '') {
+      return '不能带 query 或 fragment';
+    }
+  }
+
+  return null;
+}
+
+/**
  * 在 PATH 里找命令。Windows 上按 PATHEXT 逐个后缀试（tshark 实际是 tshark.exe）。
  * 只 stat，不执行。
  */
@@ -129,6 +210,13 @@ function probeOne(def, value, io) {
     return { status: 'unset', reason: '', resolved: '' };
   }
   const text = String(value).trim();
+
+  // 格式不合 REA schema 的值，先在这里就报出来 —— 它比「路径不存在」严重得多：
+  // 这种值一旦写进 child.env，REA 会整体拒绝启动。
+  const violation = constraintViolation(def, text, platform);
+  if (violation !== null) {
+    return { status: 'invalid', reason: violation, resolved: '' };
+  }
 
   if (def.kind === 'url') {
     let parsed = null;
@@ -173,6 +261,26 @@ function probeOne(def, value, io) {
 }
 
 /**
+ * 组内互斥检查：REA 会因为「两个键同时存在」直接拒绝启动（Ghidra 那三条）。
+ * 传入完整的 env，返回 { 键: 原因 }。
+ */
+function exclusiveViolations(env) {
+  const out = {};
+  for (const def of TOOLCHAINS) {
+    const list = def.exclusive;
+    if (!Array.isArray(list) || list.length === 0) continue;
+    if (env[def.env] === undefined) continue;
+    for (const other of list) {
+      if (env[other] !== undefined) {
+        out[def.env] = `不能与 ${other} 同时设置（REA 会拒绝启动）`;
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * 生成面板要的行。probe=false 时只报「设没设」，不碰文件系统。
  *
  * @param {object} childEnv config.child.env
@@ -187,11 +295,16 @@ export function listToolchains(childEnv, options = {}) {
   };
   const probe = options.probe !== false;
   const source = childEnv && typeof childEnv === 'object' ? childEnv : {};
+  const conflicts = exclusiveViolations(source);
 
   const rows = TOOLCHAINS.map((def) => {
     const raw = source[def.env];
     const value = raw === undefined || raw === null ? '' : String(raw);
     const result = probe ? probeOne(def, value, io) : { status: value === '' ? 'unset' : 'unknown', reason: '', resolved: '' };
+    // 互斥冲突优先于探测结果：REA 根本不看路径对不对，它先拒绝启动。
+    const conflict = conflicts[def.env];
+    const status = conflict !== undefined ? 'invalid' : result.status;
+    const reason = conflict !== undefined ? conflict : result.reason;
     return {
       env: def.env,
       group: def.group,
@@ -201,9 +314,9 @@ export function listToolchains(childEnv, options = {}) {
       hintEn: def.hintEn,
       value,
       set: value !== '',
-      status: result.status,
-      reason: result.reason,
-      resolved: result.resolved,
+      status,
+      reason,
+      resolved: conflict !== undefined ? '' : result.resolved,
     };
   });
 
@@ -222,14 +335,17 @@ export function listToolchains(childEnv, options = {}) {
  *   - 只认目录里的键（否则回环面板就成了任意环境注入入口）；
  *   - 空字符串 = 删除该键（回到「不指定」）；
  *   - 值必须是字符串；
+ *   - 格式必须过得了 REA 自己的 schema（见 constraintViolation）；
+ *   - 不能造成组内互斥冲突（Ghidra 那三条会让 REA 拒绝启动）；
  *   - 全部校验通过才返回新 config，任何一条非法就抛错、不写盘 —— 不留半份配置。
  *
  * @returns {{ config: object, applied: string[], removed: string[] }}
  */
-export function setToolchains(config, patch) {
+export function setToolchains(config, patch, options = {}) {
   if (config === null || typeof config !== 'object') throw new Error('config 必须是对象');
   if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('env 必须是 { 键: 值 } 对象');
 
+  const platform = options.platform ?? process.platform;
   const applied = [];
   const removed = [];
   const nextEnv = { ...(config.child?.env ?? {}) };
@@ -251,17 +367,11 @@ export function setToolchains(config, patch) {
     }
     if (text.includes('\u0000')) throw new Error(`${key} 的值里不能有 NUL 字符`);
     // 存的时候不做「存在性」校验：用户完全可能先填好、稍后再装那个程序。
-    // 但形状明显不对的要拦住 —— 尤其 URL 键，REA 拿到 ftp:// 只会在运行时静默失败。
-    if (BY_ENV.get(key).kind === 'url') {
-      let parsed = null;
-      try {
-        parsed = new URL(text);
-      } catch {
-        throw new Error(`${key} 不是合法的 URL：${text}`);
-      }
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        throw new Error(`${key} 只支持 http/https，这里是 ${parsed.protocol}`);
-      }
+    // 但「格式不合 REA schema」必须拦住 —— 那种值写进去会让 REA 整体起不来，
+    // 不是某一个工具不可用，而是 263 个工具全没。
+    const violation = constraintViolation(BY_ENV.get(key), text, platform);
+    if (violation !== null) {
+      throw new Error(`${key} ${violation}`);
     }
     nextEnv[key] = text;
     applied.push(key);
@@ -270,6 +380,14 @@ export function setToolchains(config, patch) {
   if (applied.length === 0 && removed.length === 0) {
     return { config, applied, removed };
   }
+
+  const conflicts = exclusiveViolations(nextEnv);
+  const blocking = Object.keys(conflicts);
+  if (blocking.length > 0) {
+    const detail = blocking.map((key) => `${key} ${conflicts[key]}`).join('；');
+    throw new Error(detail);
+  }
+
   return {
     config: { ...config, child: { ...(config.child ?? {}), env: nextEnv } },
     applied,

@@ -22,7 +22,7 @@ DSH ──stdio──> src/proxy.mjs ──stdio──> rea.mjs mcp（子进程�
 
 ---
 
-## 二、动手前必须知道的十条
+## 二、动手前必须知道的十一条
 
 ### 1. 不要把 REA 的工具数量或 token 总量写进代码或断言
 
@@ -184,6 +184,46 @@ process.env.REA_LITE_DATA_DIR = <同一个临时目录>        // ← 少了这�
 `{ active, locales, revision }`，字段名是 `active`。读 `.id` 得到的是 `undefined` —— 不抛异常（那段在
 `try` 里），只是整页永远停在中文词典。`test/panel-render.test.mjs` 的「跟随宿主语言」一节按渲染结果钉住它。
 
+### 11. `child.env` 里一个键格式不对，REA 整体起不来（工具位置页必须在保存时拦）
+
+REA 的 `environmentSchema`（`dist/cli-runtime/environment-*.js`）是 **zod 整体校验**：
+`environmentSchema.safeParse(literals)` 任一键失败就 `ConfigurationError` + `exit 1`，
+**263 个工具一个都不出来** —— 不是「那个工具不可用」。2026-11-28 实测：
+把 `REA_GHIDRA_CHECKPOINT_DIR` 填成 `D:\_paths\Applications\_Tools\ghidra-checkpoints` 之后
+
+```
+[rea] REA configuration is invalid: REA_GHIDRA_CHECKPOINT_DIR: must be an absolute POSIX directory path.
+REA 提前退出 code=1
+```
+
+而且 REA **不告诉你还有哪些键错了**，一次只报一条。所以「写 `child.env`」这个动作必须自己先按同一套规则预检，
+否则面板上点一下就能把 REA 打死，且用户看不出是哪一步的错。
+
+有严格格式约束的键（改 `src/toolchains.mjs` 时照这份核对，别漏）：
+
+| 键 | 约束 |
+| --- | --- |
+| `REA_IDA_MCP_CONFIG`、`REA_GHIDRA_NATIVEAOT_JAR`、`REA_ILSPY_CMD_PATH`、`GHIDRA_INSTALL_DIR`、`JAVA_HOME` | 绝对路径（`node:path.isAbsolute`）。**裸命令名会被拒**，与 `*_COMMAND` 类不同 |
+| `REA_GHIDRA_PROJECT_PATH` | 绝对路径 **且** 以 `.gpr` 结尾、basename 长度 > 4（它是项目标记，不是目录）；`.gzf` 另报打包恢复提示 |
+| `REA_GHIDRA_CHECKPOINT_DIR` | **只接受 POSIX**（以 `/` 开头、不含 NUL）—— Windows 上无解，留空 |
+| `REA_JEB_MCP_URL` | http/https + 字面 loopback（`127.0.0.1` 或 `[::1]`）+ 无凭据 + path 恰好 `/mcp`(`/`) + 无 query/fragment |
+| `REA_LOG_LEVEL` | 枚举 `trace\|debug\|info\|warn\|error\|fatal\|silent` |
+
+**跨键互斥**（独立于 zod，在 `parseEnvironment` 里）：
+
+- 设了 `REA_GHIDRA_CHECKPOINT_DIR` 就不能再有 `REA_GHIDRA_PROJECT_PATH` / `_SEED_FILE` / `_NATIVEAOT_JAR` / `_LANGUAGE_ID` / `_DISABLED_ANALYZERS`（检查点只支持 stock fresh-import）。
+- 设了 `REA_GHIDRA_PROJECT_PATH` 就不能再有 `_LANGUAGE_ID` / `_COMPILER_SPEC_ID` / `_SEED_FILE` / `_DISABLED_ANALYZERS` / `_NATIVEAOT_JAR`（已有项目不接受导入与分析覆盖）。
+
+未知键 REA **不报错**（zod 默认 strip，不是 strict），所以目录外的键不会弄坏 REA；但 `src/toolchains.mjs`
+的白名单仍然要拦 —— 那是防「回环面板变成任意环境注入入口」，不是防 REA 崩溃，两件事别混。
+
+实现在 `src/toolchains.mjs`：`TOOLCHAINS` 条目上的 `require`（`absolute` / `posixDir` / `jebUrl` / `suffix`）
+与 `exclusive`，判定函数 `constraintViolation(def, value, platform)`，`probeOne` 里格式错优先于「路径不存在」，
+`setToolchains` 写盘前再跑一遍 `exclusiveViolations`，任一条不过就整批不写。
+`test/plugin.test.mjs` 的「工具位置（外部程序目录）」一节逐条钉住（POSIX 拒绝、`.gpr` 必填、ILSpy 要绝对路径、
+JEB 要 loopback、互斥连带拒绝、正常值放行）。**负向对照**：把 `constraintViolation` 短路成 `return null`
+应该立刻有 7 条断言红 —— 改这里时用这个办法确认断言还有效。
+
 ---
 
 ## 三、代码地图
@@ -202,7 +242,7 @@ process.env.REA_LITE_DATA_DIR = <同一个临时目录>        // ← 少了这�
 | `src/updates.mjs` | 更新检查与应用（git 快进 / npm 升级 / 工具覆盖差集） | 检查必须只读；快进只在干净且无本地提交时执行 |
 | `src/maintenance.mjs` | 把体检/更新/归类/快照串成流水线，CLI 与面板与元工具共用 | 写动作只在这里实现一份，别在入口处复制判断 |
 | `src/probe-client.mjs` | 一次性 REA 会话取 `tools/list`（兼容现代/旧握手） | 现代协议要带 `_meta`；两代握手都要能连 |
-| `src/toolchains.mjs` | 外部工具位置目录：39 个 `REA_*` 路径变量的分组、类型（command/file/dir/url）、探测（`stat` + `PATH` 查找，**不执行**程序）、白名单校验与写回 `child.env` | 新键只加进这份清单，别在面板里散着写；探测**绝不允许跑程序**（否则回环面板就是命令执行入口）；存时不做存在性校验，但 URL 类必须校验协议；面板/CLI/元工具三处共用 `setToolchains`，别各写一份 |
+| `src/toolchains.mjs` | 外部工具位置目录：39 个 `REA_*` 路径变量的分组、类型（command/file/dir/url）、探测（`stat` + `PATH` 查找，**不执行**程序）、白名单与格式预检、写回 `child.env` | 新键只加进这份清单，别在面板里散着写；探测**绝不允许跑程序**（否则回环面板就是命令执行入口）；存时不做存在性校验，但 URL 类必须校验协议；**格式必须按 REA 的 zod schema 预检**（见第 11 条），否则一个键就能让 REA 整体起不来；面板/CLI/元工具三处共用 `setToolchains`，别各写一份 |
 | `src/cli.mjs` | 命令行：`status` / `list` / `use` / `custom` / `preset` / `toolchains` / `snapshot` / `classify` / `check` / `doctor` / `update-self` / `update-rea` | 新增子命令要同步分派分支与帮助文本两处 |
 | `dsh-plugin/` | DSH 设置页（宿主 + 客户端两半），也是发布到 npm 的包 | 客户端的幂等守卫用 `Symbol.for`，不能用模块级 `Symbol()`（HMR 会重复求值）；**新增 `useState` 一律追加在 `ReaLitePage` 末尾**（`test/panel-render.test.mjs` 按位置索引 hook 槽位，插在中间会让后面所有槽位错位）；`gateway/` 与 `LICENSE` 是 prepack 生成物，别手改（见第 9 条） |
 | `test/` | 见下节 | |
@@ -220,7 +260,7 @@ process.env.REA_LITE_DATA_DIR = <同一个临时目录>        // ← 少了这�
 ## 四、验收：八个脚本，职责不重叠
 
 ```bash
-node test/plugin.test.mjs    # 112 项：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
+node test/plugin.test.mjs    # 121 项：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
 node test/maintenance.test.mjs # 198 项：归类打分、追加归类、工具覆盖、版本比较、临时真仓库的 git 快进、预设、预设独立存储、DSH 内核兼容声明、更新路径的命令执行、探针提前退出、面板新接口
 node test/panel-render.test.mjs # 88 项：最小 React 运行时重渲染整页（plugin.test.mjs 只覆盖首屏）
 node test/panel-http.test.mjs  # 15 项：真 node:http + 真 fetch 打面板接口（中文/空格路径、坏 JSON、目录外键）
@@ -273,6 +313,7 @@ node e2e-check.mjs           # 9 项：真实代理 → 真实 REA → 真实外
 | 面板/CLI 报「REA 工具列表超时」，而 REA 手工跑一下就退 | REA 6.10+ 的 `engines` 卡 Node 版本（实测 `^22.23.4 \|\| ^24.22.1 \|\| >=26.12.1`），DSH 内置 node 24.21.0 不满足；REA 只往 stderr 写一行就 exit 1，stdout 一个字节都没有 | 已修：探针接 `close` 事件并把 stderr 尾巴带进错误（`test/maintenance.test.mjs` 的「探针：子进程提前退出」）；真要跑 REA 就换 node（`child.command` 指向 `>=26.12.1`），别再等超时 |
 | 设置页里没有「工具位置」分页，或接口报「未知接口：/toolchains」 | **宿主半不会热重载**：DSH 只热替换客户端 bundle，`lib/index.js` 留在进程内存里（`client-hmr` 也只管浏览器侧）。磁盘代码是新的，但跑的是旧副本 | 重启 DSH 一次。验证：`GET /rea-lite/state` 的 `toolchains` 不为 `false`。别用 touch `profiles/<p>/package.json` 之类的办法试——重组合换不掉已加载的宿主半 |
 | 「工具位置」页看不到，但 `state.toolchains` 有值 | 前端 `TABS` 里那一项是 `state.toolchains ? {...} : null`，旧网关返回 `toolchains: null` 时**故意不显示分页**（而不是显示一个空页） | 这是设计：网关没有 `src/toolchains.mjs` 就不出现该分页。更新网关，而不是去改客户端 |
+| 改完工具位置后 REA 起不来，stderr 一行 `REA configuration is invalid: REA_XXX: …` 然后 `exit 1` | REA 的 `environmentSchema` 是整体校验，`child.env` 里一个键格式不对就整进程退出，263 个工具全没（见第 11 条）。REA 一次只报一条，别以为只有那一处错 | 工具位置页已在保存时预检（`constraintViolation`）；若绕过面板直接改了 `config.json`，用 `node src/cli.mjs toolchains list` 看哪几行被标成 `invalid`，再 `toolchains clear KEY` 清掉 |
 | 探测报「PATH 里找不到」，但那个程序确实装了 | `command` 类的裸名字只按当前进程的 `PATH` + `PATHEXT` 找，而 DSH 的 `PATH` 可能和你的终端不同（尤其刚装完没重启） | 填绝对路径（`D:/…/tshark.exe`）最稳；或确认跑 DSH 的那个进程继承到了新的 `PATH` |
 
 ---

@@ -447,6 +447,49 @@ try {
   const noEnv = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: [] } });
   check('env 不是对象 → 400', noEnv.status === 400, noEnv.payload.error);
 
+  // REA 自己的 schema 是整体校验：一个键不合格 → 进程 exit 1 → 263 个工具全没。
+  // 所以「格式不对」必须在保存时就拦住，不能留给运行时。实测踩过
+  // REA_GHIDRA_CHECKPOINT_DIR 填 D:\... 让 REA 报 must be an absolute POSIX directory path。
+  const posixOnly = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_GHIDRA_CHECKPOINT_DIR: 'D:/tmp/ghidra' } } });
+  check('Ghidra 检查点目录拒绝 Windows 盘符路径', posixOnly.status === 400 && String(posixOnly.payload.error).includes('POSIX'), posixOnly.payload.error);
+  check('被拒后磁盘上没有这个键', JSON.parse(fs.readFileSync(tempConfig, 'utf8')).child.env.REA_GHIDRA_CHECKPOINT_DIR === undefined);
+
+  const badProject = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_GHIDRA_PROJECT_PATH: 'D:/proj/foo' } } });
+  check('Ghidra 项目必须是 .gpr 文件而不是目录', badProject.status === 400 && String(badProject.payload.error).includes('.gpr'), badProject.payload.error);
+
+  const relativeIlspy = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_ILSPY_CMD_PATH: 'ilspycmd' } } });
+  check('ILSpy 路径不接受裸命令名（REA 要求绝对路径）', relativeIlspy.status === 400 && String(relativeIlspy.payload.error).includes('绝对路径'), relativeIlspy.payload.error);
+
+  const remoteJeb = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_JEB_MCP_URL: 'http://10.0.0.5:8425/mcp' } } });
+  check('JEB 地址只认字面 loopback', remoteJeb.status === 400 && String(remoteJeb.payload.error).includes('loopback'), remoteJeb.payload.error);
+
+  // 互斥：REA 明确「检查点目录不能与已有项目 / NativeAOT 插件同时设置」。
+  const exclusive = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_GHIDRA_PROJECT_PATH: 'D:/p/a.gpr', REA_GHIDRA_CHECKPOINT_DIR: '/tmp/c' } } });
+  check('检查点目录与已有项目互斥 → 连带拒绝', exclusive.status === 400 && String(exclusive.payload.error).includes('不能与'));
+
+  // 正常路径仍然放行：abs 路径 + 裸命令名都合法。
+  const okAbsolute = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_GHIDRA_PROJECT_PATH: 'D:/p/a.gpr' } } });
+  check('.gpr 绝对路径放行', okAbsolute.status === 200 && okAbsolute.payload.applied.includes('REA_GHIDRA_PROJECT_PATH'), okAbsolute.payload.error);
+  const okBare = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_GDB_COMMAND: 'gdb' } } });
+  check('普通命令键仍允许裸命令名', okBare.status === 200 && okBare.payload.applied.includes('REA_GDB_COMMAND'), okBare.payload.error);
+  await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_GHIDRA_PROJECT_PATH: '', REA_GDB_COMMAND: '' } } });
+
+  // 状态里带互斥冲突标记：值都在，但状态必须是 invalid 并说明原因。
+  // computeState 本身不探测（toolchains 是入参），所以这里直接喂 listToolchains 的结果，
+  // 与 buildState 里的调用方式一致。
+  const { listToolchains } = await import('../src/toolchains.mjs');
+  const conflictState = computeState({
+    root: REPO,
+    configPath: tempConfig,
+    config: { activeBundles: [], child: { env: { REA_GHIDRA_PROJECT_PATH: '/p/a.gpr', REA_GHIDRA_CHECKPOINT_DIR: '/tmp/c' } } },
+    bundleDefs: {},
+    allBundle: 'all',
+    snapshot: null,
+    toolchains: listToolchains({ REA_GHIDRA_PROJECT_PATH: '/p/a.gpr', REA_GHIDRA_CHECKPOINT_DIR: '/tmp/c' }, { probe: true, fs, path }),
+  });
+  const conflictRow = conflictState.toolchains?.rows.find((row) => row.env === 'REA_GHIDRA_CHECKPOINT_DIR');
+  check('互斥冲突在状态里标成 invalid 并给原因', conflictRow?.status === 'invalid' && String(conflictRow.reason).includes('不能与'), JSON.stringify(conflictRow));
+
   console.log('\n停用判定（patch 覆写 / 实测优先）');
 
   // patch 的两种写法：块里直接写 serverName，或只写 id（真正带 serverName 的行在别层）。

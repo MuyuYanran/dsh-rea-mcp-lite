@@ -650,7 +650,7 @@ machine environment variable too, so the settings page and the gateway read and 
 
 ```bash
 node test/probe.mjs         # 32 integration tests: handshake / meta-tools / search / forwarding / hot load / hot unload / everything / custom bundles / presets / tool locations
-node test/plugin.test.mjs   # 112 plugin checks: a fake Cordis context drives the panel API (including the location browse, save and refusal paths)
+node test/plugin.test.mjs   # 121 plugin checks: a fake Cordis context drives the panel API (including the location browse, save and refusal paths)
 node test/maintenance.test.mjs # 198 checks: classification scoring / extras merge / tool coverage / version comparison / git fast-forward on a temporary real repo / presets / the standalone preset store / the DSH kernel compatibility declaration / new panel routes
 node test/panel-render.test.mjs # 88 checks: re-renders the whole settings page on a minimal React runtime (every "Tool locations", "Updates & health", "Presets" and "host locale" branch)
 node test/panel-http.test.mjs # 15 checks: a real node:http server and real fetch against the panel routes (CJK and spaced paths, broken JSON, out-of-catalog keys)
@@ -690,7 +690,7 @@ adb), network & signals (tshark / capinfos / sigrok-cli / mitmdump), firmware & 
 unblob / WABT / wakaru / swiftc), sandboxed execution & build (agentenv / docker / pwntools / five
 prlimit wrappers), browser (Chromium).
 
-Three design constraints:
+Four design constraints:
 
 - **Only the keys in the catalog are accepted.** A variable outside `src/toolchains.mjs` is refused —
   otherwise this loopback panel would be an arbitrary environment-injection entry point.
@@ -699,6 +699,17 @@ Three design constraints:
 - **Nothing is validated for existence when saving.** You can fill a path in now and install the tool
   later; a probe result is a hint, not a veto. URL-typed keys do have their scheme checked (http/https
   only).
+- **Values are pre-checked against REA's own schema before saving.** This one was learned the hard way:
+  REA's `environmentSchema` validates the **whole object**, so one malformed key means
+  `ConfigurationError` + `exit 1` and none of the 263 tools come up — it is not "that one tool is
+  unavailable". Filling `REA_GHIDRA_CHECKPOINT_DIR` with `D:\…` refused REA outright:
+  `REA configuration is invalid: REA_GHIDRA_CHECKPOINT_DIR: must be an absolute POSIX directory path.`
+
+  So `setToolchains` applies the same rules up front: absolute-path keys (`REA_IDA_MCP_CONFIG`,
+  `REA_ILSPY_CMD_PATH`, `REA_GHIDRA_NATIVEAOT_JAR`…), the `.gpr` project marker
+  (`REA_GHIDRA_PROJECT_PATH`), POSIX-only directories (`REA_GHIDRA_CHECKPOINT_DIR`), loopback + `/mcp`
+  JEB endpoints, and **cross-key exclusion** (the checkpoint directory cannot be combined with an
+  existing project or the NativeAOT jar). Any violation rejects the whole batch and says why.
 
 **REA has no "scan every external tool" capability**: availability is decided per bundle at runtime, and
 a failure surfaces as `capability_unavailable`. So "what is missing on this machine" can only be
