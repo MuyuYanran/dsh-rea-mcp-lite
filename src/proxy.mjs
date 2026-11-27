@@ -13,6 +13,7 @@ import { ALL_BUNDLE, resolveBundleTools, effectiveBundles } from './bundles.mjs'
 import { projectTool, estimateTokens } from './lite.mjs';
 import { ROOT, loadConfig, CONFIG_PATH, saveConfig } from './config.mjs';
 import { probeTools } from './probe-client.mjs';
+import { listToolchains } from './toolchains.mjs';
 import { classifyTools, buildClassifierPrompt } from './classify.mjs';
 import { collectReport, pullSelfUpdate, pullReaUpdate, refreshAfterUpgrade, applyClassify, describeSelf, describeRea, describeUpdate, runStartupMaintenance } from './maintenance.mjs';
 import { META_TOOLS, META_NAMES, handleMetaTool, describeExposedText } from './meta-tools.mjs';
@@ -152,6 +153,29 @@ class ReaProxy {
       }
       if (report.coverage.missingForLocal.length) lines.push(`  族清单有但本地 REA 没有：${report.coverage.missingForLocal.join(', ')}`);
       return lines.join('\n');
+    }
+    if (action === 'paths') {
+      // 外部工具在哪：模型经常需要知道「这台机器有没有装 tshark」，但生产环境里
+      // 它只能看到工具名。这里把 child.env 里的 REA_* 位置连同探测结果一起给出来，
+      // 顺带告诉它哪些族的工具会因此不可用。
+      const report = listToolchains(config.child?.env, { probe: true });
+      const lines = [];
+      let group = '';
+      for (const row of report.rows) {
+        if (row.group !== group) {
+          group = row.group;
+          const def = report.groups.find((entry) => entry.id === group);
+          lines.push('', def ? def.label : group);
+        }
+        const mark = row.status === 'ok' ? '✓' : row.status === 'unset' ? '·' : '✗';
+        lines.push(`  ${mark} ${row.env} = ${row.value || '（未设置）'}${row.reason ? ` — ${row.reason}` : ''}`);
+      }
+      const head = ['外部工具位置（REA 靠这些变量找本机程序；它自己不安装、不更新它们）'];
+      head.push(`已设置 ${report.counts.set}/${report.counts.total}；正常 ${report.counts.ok}，缺失 ${report.counts.missing}，类型不对 ${report.counts.invalid}。`);
+      if (report.counts.missing + report.counts.invalid > 0) {
+        head.push('✗ 那些族的工具会报 capability_unavailable。改法：面板「工具位置」页，或 node src/cli.mjs toolchains set KEY=值。');
+      }
+      return [...head, ...lines].join('\n');
     }
     if (action === 'classify') {
       if (args?.apply !== true && args?.manual === undefined) {

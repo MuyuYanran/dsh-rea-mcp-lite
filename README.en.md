@@ -26,14 +26,14 @@ Measured on **REA 6.10.1** (`lite: "mild"` + one-line descriptions, i.e. the def
 
 | Scenario | Tools visible to the model | Approx. tokens |
 | --- | --- | --- |
-| **Default (meta-tools only)** | 5 | **627** |
-| Everything loaded (after this proxy's trimming) | 268 | 49.3k |
+| **Default (meta-tools only)** | 5 | **646** |
+| Everything loaded (after this proxy's trimming) | 268 | 50.0k |
 | Without this proxy (direct REA, model-visible part) | 263 | ~88k |
 
 For an earlier version (REA 6.4.0, 170 tools) the same numbers were ~70k tokens direct and ~49k
 through the proxy fully loaded; by 6.7.0 that became 207 tools and ~26.9k tokens through the proxy
 (the `compact` schema profile trimmed harder). 6.8.0 came back to 229 tools with both sides ~40%
-higher; 6.10.1 is 263 tools / ~88k direct / 49.3k through the proxy — the saving stays above 40%;
+higher; 6.10.1 is 263 tools / ~88k direct / 50.0k through the proxy — the saving stays above 40%;
 see "Version adaptation".
 
 ## Why this is not "schema compression"
@@ -82,10 +82,10 @@ tools: options.tools.map((tool) => ({
 `outputSchema` is used only inside DSH to validate tool results; it **costs no context at all**
 (which is why this proxy forwards it untouched).
 
-So the core idea here is **progressive disclosure**, not schema shrinking: five meta-tools (627 tok)
+So the core idea here is **progressive disclosure**, not schema shrinking: five meta-tools (646 tok)
 sit in context and any of the other 263 tools is one `call_tool` away. Trimming (`lite` /
-`shortDescription`) is a secondary optimisation that takes a fully loaded set from 88k to 49k —
-but only not loading it removes the 49k.
+`shortDescription`) is a secondary optimisation that takes a fully loaded set from 88k to 50k —
+but only not loading it removes the 50k.
 
 ## How it works
 
@@ -234,7 +234,7 @@ Installing those external tools, and what actually works on Windows, is covered 
 **Cost varies by version, and it swings both ways**: 6.4.0 was 170 tools / ~49k tokens fully loaded;
 6.7.0 was 207 tools / ~26.9k tokens fully loaded (its `compact` schema profile trimmed far harder —
 the largest tool schemas went from 6–9k characters down to 500–900, so more tools cost less);
-6.8.0 was 229 tools / ~35.5k; 6.10.1 is 263 tools / 49.3k (≈88k direct). So don't bake these
+6.8.0 was 229 tools / ~35.5k; 6.10.1 is 263 tools / 50.0k (≈88k direct). So don't bake these
 numbers into assertions or docs — always take them from `data/tools-model.json`, and re-run
 `node src/cli.mjs snapshot` when you switch versions.
 
@@ -372,7 +372,7 @@ argument. Saving under an existing name overwrites it.
 
 ## Three ways to run it
 
-**A. Gateway mode (recommended)** — only the 5 meta-tools (~627 tok), everything via `call_tool`:
+**A. Gateway mode (recommended)** — only the 5 meta-tools (~646 tok), everything via `call_tool`:
 ```bash
 node src/cli.mjs none
 ```
@@ -393,7 +393,7 @@ node src/cli.mjs list      # bundle overview with live token estimates
 node src/cli.mjs status    # current configuration
 ```
 
-## Five ways to switch (all hot — no DSH restart)
+## Six ways to switch (all hot — no DSH restart)
 
 1. **Tick in the settings page** (easiest; see below) — "Settings → REA tools", with live token cost
    per bundle and a measured before/after check.
@@ -405,6 +405,9 @@ node src/cli.mjs status    # current configuration
 5. **Load a preset** — "Presets → Load" in the panel, `node src/cli.mjs preset use <name>`, or let the
    model call `bundles {"action":"load-preset","preset":"<name>"}`; it swaps the selection and the
    schema profile in one go.
+6. **Point at external tools** — "Tool locations → Choose… → Save changes" in the panel, or
+   `node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe`; this writes `child.env`, so
+   the proxy restarts the REA child process and re-handshakes (~1–2 s) — again no DSH restart.
 
 Runtime switches are written back to `config.json` (`persistRuntimeSwitch: true`), so they survive a
 restart.
@@ -509,7 +512,7 @@ because semver's prerelease rule makes a range like `>=0.2.0-rc.1 <0.3.0-0` fail
 `0.2.1-rc.5` for pnpm/npm; the "DSH kernel compatibility declaration" section of
 `node test/maintenance.test.mjs` recomputes this version by version.
 
-The page is split into **six sections** (a top-level tab bar), and each section brings its own
+The page is split into **seven sections** (a top-level tab bar), and each section brings its own
 sub-menu, filters and pagination — 260+ tools, 13 bundles and any number of presets no longer pile
 up in one long scroll:
 
@@ -520,6 +523,7 @@ up in one long scroll:
 | **Groups** | Custom bundles (visual editor: every tool on the left, the selection on the right, drag or tick) | — |
 | **Presets** | Named presets: capture the current selection and schema profile, load it back in one click | Sub-menu: all presets / by time saved; a name filter; 5 per page; **shows the store location** (outside the plugin directory, so plugin updates do not clear it) |
 | **Tools** | Search tools by name or description and see which bundles own them and what they cost | 12 per page |
+| **Tool locations** | 39 external program locations (objdump / tshark / gdb / Ghidra / adb …): where each one is, whether it is set, whether the path works; pick files or folders in an in-page browser, then save them together | a name filter; an "only configured" toggle |
 | **Updates & health** | Conclusions for this repo / the REA package / tool coverage, the write actions, and the auto-update switches | "query REA live" toggle |
 
 Per section:
@@ -540,6 +544,17 @@ Per section:
   row has Load and Delete, and the one in effect is tagged. A preset whose referenced bundles have
   disappeared (deleted custom bundle, or a preset copied from another machine) is flagged on the spot
   instead of silently doing nothing.
+- A **Tool locations** section: REA does not install or update external tools — it only looks them up
+  through `PATH` or the `REA_*` variables, and until now those values could only be edited by hand in
+  `config.json` (one wrong letter meant `capability_unavailable`). All 39 locations are now listed in
+  seven groups (disassembly & debugging / decompilers & IDEs / managed code & mobile / network &
+  signals / firmware & system / sandboxed execution & build / browser). Each row shows the variable,
+  its kind (file / folder / command / URL), the current value, and the **probed state** (ok / not set /
+  not found / wrong kind, with a reason). "Choose…" opens an in-page browser for picking a file or a
+  folder; "Save changes" writes the whole batch back into `child.env`. Saving is whitelisted (keys
+  outside the catalog are refused) and atomic (one bad entry means nothing is written); a bare command
+  name such as `tshark` is resolved against `PATHEXT` on `PATH` and reported as "not found on PATH" if
+  missing — it is never executed.
 - A "which bundle owns this tool" search box, over 263 tools by name or description.
 
 ```bash
@@ -625,36 +640,72 @@ machine environment variable too, so the settings page and the gateway read and 
   spawns with the new config, replays the handshake, refetches the tool list, and then sends the
   client `notifications/tools/list_changed` — so you don't need to restart DSH to add a tool path.
   (`activeBundles` / `lite` and friends still go through the lightweight hot path.)
+- Tool locations no longer need hand-edited JSON: the panel's "Tool locations" section and
+  `node src/cli.mjs toolchains` both write `child.env`, and both accept only the 39 keys in the
+  `src/toolchains.mjs` catalog (so the loopback panel cannot become an arbitrary environment-injection
+  entry point). `toolchains list` probes each one (`stat` plus a `PATH` lookup, **never executing**
+  the program) and reports ok / not found / wrong kind.
 
 ## Verifying it yourself
 
 ```bash
-node test/probe.mjs         # 28 integration tests: handshake / meta-tools / search / forwarding / hot load / hot unload / everything / custom bundles / presets
-node test/plugin.test.mjs   # 91 plugin checks: fake Cordis context drives the panel API + renders the settings page
-node test/maintenance.test.mjs # 190 checks: classification scoring / extras merge / tool coverage / version comparison / git fast-forward on a temporary real repo / presets / the standalone preset store / the DSH kernel compatibility declaration / new panel routes
-node test/panel-render.test.mjs # 68 checks: re-renders the whole settings page on a minimal React runtime (every "Updates & health", "Presets" and "host locale" branch)
+node test/probe.mjs         # 32 integration tests: handshake / meta-tools / search / forwarding / hot load / hot unload / everything / custom bundles / presets / tool locations
+node test/plugin.test.mjs   # 112 plugin checks: a fake Cordis context drives the panel API (including the location browse, save and refusal paths)
+node test/maintenance.test.mjs # 198 checks: classification scoring / extras merge / tool coverage / version comparison / git fast-forward on a temporary real repo / presets / the standalone preset store / the DSH kernel compatibility declaration / new panel routes
+node test/panel-render.test.mjs # 88 checks: re-renders the whole settings page on a minimal React runtime (every "Tool locations", "Updates & health", "Presets" and "host locale" branch)
+node test/panel-http.test.mjs # 15 checks: a real node:http server and real fetch against the panel routes (CJK and spaced paths, broken JSON, out-of-catalog keys)
 node test/reload-child.mjs  # 6 child hot-restart checks: change child.env → restart REA → re-handshake → refetch tools → notify client
 node test/check-config.mjs  # starts REA with the real config.json and confirms every tool is reachable
 node e2e-check.mjs          # 9 external-tool checks: real proxy → real REA → real objdump/rizin/tshark/WABT/SQLite/Frida/Cutter
 node src/cli.mjs snapshot   # regenerate the cost snapshot data/tools-model.json
 ```
 
-Matching npm scripts: `npm run test:panel` / `test:maintenance` / `test:reload` / `test:e2e` /
-`test:config` / `probe` / `snapshot` / `check` / `doctor` / `classify`.
+Matching npm scripts: `npm run test:panel` / `test:maintenance` / `test:render` / `test:http` /
+`test:reload` / `test:e2e` / `test:config` / `probe` / `snapshot` / `check` / `doctor` / `classify`.
 
 None of these assertions hard-code tool counts or total token cost — those drift with the REA version
-(6.4.0 = 170 tools / ~49k tok, 6.7.0 = 207 tools / ~26.9k tok, 6.8.0 = 229 tools / ~35.5k tok, 6.10.1 = 263 tools / 49.3k tok).
+(6.4.0 = 170 tools / ~49k tok, 6.7.0 = 207 tools / ~26.9k tok, 6.8.0 = 229 tools / ~35.5k tok, 6.10.1 = 263 tools / 50.0k tok).
 Every baseline derives from the snapshot file.
 
 Before changing code, read [AGENTS.md](AGENTS.md) (Chinese): it records this repo's ten hard
 constraints, a code map, and the traps already stepped on.
 
-## External tools for debug / formats / capture
+## External tool locations (panel "Tool locations" / `toolchains`)
 
-These three bundles call native tools (objdump, rizin, GDB, tshark, WABT, sigrok-cli, Cutter), and
-**REA explicitly does not install them** — it finds them on `PATH` or via `REA_*_COMMAND` at runtime.
-So you install them at the OS level and put the absolute paths into `child.env` (see
-`config.example.json`).
+REA finds external programs only through `PATH` or the `REA_*` variables; it never installs or updates
+them. Those locations used to be hand-edited in `config.json`. There are now two write entries, both
+landing in the same place (`child.env`):
+
+```bash
+node src/cli.mjs toolchains list                       # list all 39 locations by group, with probe results
+node src/cli.mjs toolchains list --no-probe            # report set/unset only, without touching the filesystem
+node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe
+node src/cli.mjs toolchains set REA_GDB_COMMAND=gdb    # bare command name: resolved against PATH using PATHEXT
+node src/cli.mjs toolchains clear REA_TSHARK_COMMAND
+```
+
+Seven groups, 39 keys: disassembly & debugging (objdump / rizin / gdb / pwndbg / Cutter), decompilers &
+IDEs (Ghidra / IDA / JEB / kuna / Hopper), managed code & mobile (ILSpy / jadx / apktool / binwalk /
+adb), network & signals (tshark / capinfos / sigrok-cli / mitmdump), firmware & system (dconf / xprop /
+unblob / WABT / wakaru / swiftc), sandboxed execution & build (agentenv / docker / pwntools / five
+prlimit wrappers), browser (Chromium).
+
+Three design constraints:
+
+- **Only the keys in the catalog are accepted.** A variable outside `src/toolchains.mjs` is refused —
+  otherwise this loopback panel would be an arbitrary environment-injection entry point.
+- **Probing never executes the program.** `stat` plus a `PATH` lookup is enough to answer "is this path
+  right"; actually running it would turn the panel into a command executor.
+- **Nothing is validated for existence when saving.** You can fill a path in now and install the tool
+  later; a probe result is a hint, not a veto. URL-typed keys do have their scheme checked (http/https
+  only).
+
+**REA has no "scan every external tool" capability**: availability is decided per bundle at runtime, and
+a failure surfaces as `capability_unavailable`. So "what is missing on this machine" can only be
+computed by the gateway; `data/tools-model.json` does not answer that question.
+
+The model can ask too: `maintenance {"action":"paths"}` returns the same list as text, so the model knows
+whether this machine has tshark installed.
 
 The author's install, the reasoning behind each choice, what actually works on Windows (which
 capabilities REA's own source hard-rejects by platform), and the upstream traps hit along the way

@@ -8,7 +8,7 @@
 
 ## 一、这个仓库到底在解决什么问题
 
-REA（`rea-agents`）是一个 MCP 服务器，提供 263 个逆向工程工具（6.10.1）。直连它，模型每次都要吃掉约 88k token 的工具定义。本仓库是一个 **stdio MCP 代理**，把「工具定义」变成按需加载：默认只暴露 5 个元工具（约 627 tok），其余工具随时可通过 `call_tool` 调用。
+REA（`rea-agents`）是一个 MCP 服务器，提供 263 个逆向工程工具（6.10.1）。直连它，模型每次都要吃掉约 88k token 的工具定义。本仓库是一个 **stdio MCP 代理**，把「工具定义」变成按需加载：默认只暴露 5 个元工具（约 646 tok），其余工具随时可通过 `call_tool` 调用。
 
 核心设计取舍是 **按需暴露（progressive disclosure），不是压缩 schema**。理由在 README 的「为什么不是压缩 schema」一节。注意这个论证在 6.10 之后换了依据：6.10 起 `outputSchema` 默认不发（`REA_MCP_OUTPUT_SCHEMA_PROFILE` 默认 `off`，263 个工具里 0 个带它），所以报文里 89.9% 都是**会进上下文**的部分；实测各手段收益是「把描述压成一句省 35%、只裁 schema 省 8.7%」，而省不掉的是「每个工具的存在成本」。别再把精力花在砍 schema 上。
 
@@ -33,9 +33,9 @@ DSH ──stdio──> src/proxy.mjs ──stdio──> rea.mjs mcp（子进程�
 | 6.4.0 | 170 | ~49k tok |
 | 6.7.0 | 207 | ~26.9k tok |
 | 6.8.0 | 229 | ~35.5k tok |
-| 6.10.1 | 263 | 49.3k tok |
+| 6.10.1 | 263 | 50.0k tok |
 
-6.4.0 → 6.7.0 工具多了 37 个，成本反而降了 44%——因为 6.7.0 的 `compact` schema profile 裁得更狠（最大的几个工具 schema 从 6–9k 字符压到 500–900）。我为此白查了一轮「快照生成是不是有 bug」。6.8.0 裁剪强度没再变，成本跟着工具数涨回去（+32%）；6.10.1 工具再多 34 个、成本继续涨（49.3k）。所以「工具多了成本反而降」不是规律，只是那一次的事实。
+6.4.0 → 6.7.0 工具多了 37 个，成本反而降了 44%——因为 6.7.0 的 `compact` schema profile 裁得更狠（最大的几个工具 schema 从 6–9k 字符压到 500–900）。我为此白查了一轮「快照生成是不是有 bug」。6.8.0 裁剪强度没再变，成本跟着工具数涨回去（+32%）；6.10.1 工具再多 34 个、成本继续涨（50.0k）。所以「工具多了成本反而降」不是规律，只是那一次的事实。
 
 **正确做法**：一切以 `data/tools-model.json` 为准，测试从它派生基准。参见 `test/plugin.test.mjs` 里的写法——那里曾经写死 `49k`、`99%`、`170`，升级后三个断言全红，而那是版本演进不是回归。
 
@@ -136,7 +136,7 @@ process.env.REA_LITE_DATA_DIR = <同一个临时目录>        // ← 少了这�
 - 需要指定到具体文件时用 `REA_LITE_PRESETS`（优先级更高）。
 - 收尾时两个变量都要还原（原来未定义就 `delete`）。
 - 合成子进程的脚本（`test/probe.mjs`、`test/reload-child.mjs`、`e2e-check.mjs`）要把这两个变量一起放进子进程 `env`，并清理临时目录。
-- 已按此隔离：`test/maintenance.test.mjs`、`test/plugin.test.mjs`、`test/probe.mjs`、`test/reload-child.mjs`、`e2e-check.mjs`。
+- 已按此隔离：`test/maintenance.test.mjs`、`test/plugin.test.mjs`、`test/panel-http.test.mjs`、`test/probe.mjs`、`test/reload-child.mjs`、`e2e-check.mjs`。
 
 ### 9. 发 npm 与上架市场：包内的网关副本是生成物，别当源码改
 
@@ -202,7 +202,8 @@ process.env.REA_LITE_DATA_DIR = <同一个临时目录>        // ← 少了这�
 | `src/updates.mjs` | 更新检查与应用（git 快进 / npm 升级 / 工具覆盖差集） | 检查必须只读；快进只在干净且无本地提交时执行 |
 | `src/maintenance.mjs` | 把体检/更新/归类/快照串成流水线，CLI 与面板与元工具共用 | 写动作只在这里实现一份，别在入口处复制判断 |
 | `src/probe-client.mjs` | 一次性 REA 会话取 `tools/list`（兼容现代/旧握手） | 现代协议要带 `_meta`；两代握手都要能连 |
-| `src/cli.mjs` | 命令行：`status` / `list` / `use` / `custom` / `preset` / `snapshot` / `classify` / `check` / `doctor` / `update-self` / `update-rea` | |
+| `src/toolchains.mjs` | 外部工具位置目录：39 个 `REA_*` 路径变量的分组、类型（command/file/dir/url）、探测（`stat` + `PATH` 查找，**不执行**程序）、白名单校验与写回 `child.env` | 新键只加进这份清单，别在面板里散着写；探测**绝不允许跑程序**（否则回环面板就是命令执行入口）；存时不做存在性校验，但 URL 类必须校验协议；面板/CLI/元工具三处共用 `setToolchains`，别各写一份 |
+| `src/cli.mjs` | 命令行：`status` / `list` / `use` / `custom` / `preset` / `toolchains` / `snapshot` / `classify` / `check` / `doctor` / `update-self` / `update-rea` | 新增子命令要同步分派分支与帮助文本两处 |
 | `dsh-plugin/` | DSH 设置页（宿主 + 客户端两半），也是发布到 npm 的包 | 客户端的幂等守卫用 `Symbol.for`，不能用模块级 `Symbol()`（HMR 会重复求值）；**新增 `useState` 一律追加在 `ReaLitePage` 末尾**（`test/panel-render.test.mjs` 按位置索引 hook 槽位，插在中间会让后面所有槽位错位）；`gateway/` 与 `LICENSE` 是 prepack 生成物，别手改（见第 9 条） |
 | `test/` | 见下节 | |
 | `probe/` | 推导文档里那些数字的一次性分析脚本 | 大体积产物已 gitignore |
@@ -216,17 +217,20 @@ process.env.REA_LITE_DATA_DIR = <同一个临时目录>        // ← 少了这�
 
 ---
 
-## 四、验收：七个脚本，职责不重叠
+## 四、验收：八个脚本，职责不重叠
 
 ```bash
-node test/plugin.test.mjs    # 91 项：假 Cordis 上下文驱动面板 API + 渲染设置页（不起 REA）
+node test/plugin.test.mjs    # 112 项：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
 node test/maintenance.test.mjs # 198 项：归类打分、追加归类、工具覆盖、版本比较、临时真仓库的 git 快进、预设、预设独立存储、DSH 内核兼容声明、更新路径的命令执行、探针提前退出、面板新接口
-node test/panel-render.test.mjs # 68 项：最小 React 运行时重渲染整页（plugin.test.mjs 只覆盖首屏）
-node test/probe.mjs          # 28 项：真代理 + 真 REA，握手/元工具/转发/热加载/自定义族/预设
+node test/panel-render.test.mjs # 88 项：最小 React 运行时重渲染整页（plugin.test.mjs 只覆盖首屏）
+node test/panel-http.test.mjs  # 15 项：真 node:http + 真 fetch 打面板接口（中文/空格路径、坏 JSON、目录外键）
+node test/probe.mjs          # 32 项：真代理 + 真 REA，握手/元工具/转发/热加载/自定义族/预设/外部工具位置
 node test/reload-child.mjs   # 6 项：改 child.env → 重启 → 重新握手 → 重取工具 → 通知客户端
 node test/check-config.mjs   # 用真实 config.json 拉起 REA，确认全部工具可达
 node e2e-check.mjs           # 9 项：真实代理 → 真实 REA → 真实外部二进制
 ```
+
+`panel-http.test.mjs` 与 `plugin.test.mjs` 的分工：后者用假 `req`/`res` 直接调 handler（快、能造任意畸形输入），前者起真服务器走真 `fetch`（能暴露 URL 编码、Content-Length、中文路径这类只有过网络栈才会出问题的地方）。两边都要跑。
 
 `e2e-check.mjs` 需要外部工具已装（见上面第 4 条）；没装时它会明确报出缺哪个，而不是假装通过。它的样本是**脚本自己生成**的（pcap 手写最小帧、SQLite 用 `node:sqlite`、WASM 用一份已过 `wasm-validate` 的 base64 常量），所以仓库里不塞二进制，也不让被测工具反过来生产测试数据。
 
@@ -267,6 +271,9 @@ node e2e-check.mjs           # 9 项：真实代理 → 真实 REA → 真实外
 | 内核发新版后要求改兼容范围 | semver 的预发布规则：没有同 `major.minor.patch` 三元组的预发布界就判不满足 | 按 0.2.x 每条预发布线加一段 `>=x.y.z-0 <下一段`，同时把版本加进维护测试的 `claimed` 列表（见第 10 条） |
 | `update-rea --apply` 报「安装失败：」后面什么都没有，而手工跑同一个命令却能装上 | Windows 上 pnpm/npm 是 `.cmd` 垫片，`spawn(..., {shell:false})` 起不来；失败只走 `error` 事件，stdout/stderr 全空，而报错只取了后两者 | 已修：包管理器走 shell（且命令行拼成一个字符串，避开 Node 的 DEP0190），并把 `result.error` 一起报出来；`test/maintenance.test.mjs` 的「更新路径的命令执行」一节钉住这两点 |
 | 面板/CLI 报「REA 工具列表超时」，而 REA 手工跑一下就退 | REA 6.10+ 的 `engines` 卡 Node 版本（实测 `^22.23.4 \|\| ^24.22.1 \|\| >=26.12.1`），DSH 内置 node 24.21.0 不满足；REA 只往 stderr 写一行就 exit 1，stdout 一个字节都没有 | 已修：探针接 `close` 事件并把 stderr 尾巴带进错误（`test/maintenance.test.mjs` 的「探针：子进程提前退出」）；真要跑 REA 就换 node（`child.command` 指向 `>=26.12.1`），别再等超时 |
+| 设置页里没有「工具位置」分页，或接口报「未知接口：/toolchains」 | **宿主半不会热重载**：DSH 只热替换客户端 bundle，`lib/index.js` 留在进程内存里（`client-hmr` 也只管浏览器侧）。磁盘代码是新的，但跑的是旧副本 | 重启 DSH 一次。验证：`GET /rea-lite/state` 的 `toolchains` 不为 `false`。别用 touch `profiles/<p>/package.json` 之类的办法试——重组合换不掉已加载的宿主半 |
+| 「工具位置」页看不到，但 `state.toolchains` 有值 | 前端 `TABS` 里那一项是 `state.toolchains ? {...} : null`，旧网关返回 `toolchains: null` 时**故意不显示分页**（而不是显示一个空页） | 这是设计：网关没有 `src/toolchains.mjs` 就不出现该分页。更新网关，而不是去改客户端 |
+| 探测报「PATH 里找不到」，但那个程序确实装了 | `command` 类的裸名字只按当前进程的 `PATH` + `PATHEXT` 找，而 DSH 的 `PATH` 可能和你的终端不同（尤其刚装完没重启） | 填绝对路径（`D:/…/tshark.exe`）最稳；或确认跑 DSH 的那个进程继承到了新的 `PATH` |
 
 ---
 

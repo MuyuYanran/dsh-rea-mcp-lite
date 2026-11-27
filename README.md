@@ -25,13 +25,13 @@ coverage hints for missing ones.
 
 | 场景 | 模型可见工具 | 约 token |
 | --- | --- | --- |
-| **默认（仅元工具）** | 5 | **627** |
-| 加载全部（经本代理裁剪后） | 268 | 49.3k |
+| **默认（仅元工具）** | 5 | **646** |
+| 加载全部（经本代理裁剪后） | 268 | 50.0k |
 | 不用本代理（直连 REA，模型可见部分） | 263 | ~88k |
 
 早期版本（REA 6.4.0，170 个工具）直连约 70k tok、经代理全量约 49k tok；到 6.7.0 变成 207 个工具、
 经代理全量约 26.9k tok（compact schema profile 的裁剪强度提高了）。6.8.0 的工具数回到 229 个，
-两边成本涨了约四成；6.10.1 是 263 个工具 / 直连 ~88k tok / 经代理 49.3k tok——省下的比例稳定在四成以上
+两边成本涨了约四成；6.10.1 是 263 个工具 / 直连 ~88k tok / 经代理 50.0k tok——省下的比例稳定在四成以上
 （见「版本适配」）。
 
 ## 为什么不是"压缩 schema"
@@ -78,9 +78,9 @@ tools: options.tools.map((tool) => ({
 
 `outputSchema` 只在 DSH 内部用于校验工具返回值，**完全不占上下文**（这也是本代理转发时保留它的原因）。
 
-于是本项目的核心是 **按需暴露（progressive disclosure）**：默认只摆 5 个元工具（627 tok），
+于是本项目的核心是 **按需暴露（progressive disclosure）**：默认只摆 5 个元工具（646 tok），
 其余 263 个随时可用 `call_tool` 调到。schema 与描述瘦身只作为附带优化（`lite` / `shortDescription` 两档），
-能把"全量加载"从 88k 压到 49k，但省不掉那 49k —— 只有不加载才能省掉。
+能把"全量加载"从 88k 压到 50k，但省不掉那 50k —— 只有不加载才能省掉。
 
 ## 工作原理
 
@@ -218,7 +218,7 @@ API 契约与 Playwright trace 进 `web`，UEFI 固件/NVRAM 与发布面暴露�
 
 **成本随版本变化，而且方向来回摆**：6.4.0 是 170 工具 / 全量约 49k tok；6.7.0 是 207 工具 / 全量约 26.9k tok
 （compact schema profile 裁剪更狠，把那批最大的工具 schema 从 6–9k 字符压到 500–900 字符，所以工具更多而成本更低）；
-6.8.0 是 229 工具 / 全量约 35.5k tok；6.10.1 是 263 工具 / 全量 49.3k tok（直连那一侧 ~88k）。
+6.8.0 是 229 工具 / 全量约 35.5k tok；6.10.1 是 263 工具 / 全量 50.0k tok（直连那一侧 ~88k）。
 所以不要把这几个数字当常量写进断言或文档；一切都以 `data/tools-model.json` 为准，
 切版本后重跑 `node src/cli.mjs snapshot`。
 
@@ -328,7 +328,7 @@ node src/cli.mjs preset remove 原生深挖
 
 ## 三种用法
 
-**A. 默认网关模式（推荐）** — 只挂 5 个元工具（约 627 tok），一切靠 `call_tool` 打：
+**A. 默认网关模式（推荐）** — 只挂 5 个元工具（约 646 tok），一切靠 `call_tool` 打：
 ```bash
 node src/cli.mjs none
 ```
@@ -348,13 +348,14 @@ node src/cli.mjs list      # 带实时 token 估算的功能族一览
 node src/cli.mjs status    # 当前配置
 ```
 
-## 五种开关方式（都热更新，无需重启 DSH）
+## 六种开关方式（都热更新，无需重启 DSH）
 
 1. **设置页点选**（最省事，见下一节）——「设置 → REA 工具」勾选功能族，实时看到每个族的 token 成本与实测变化。
 2. **直接对模型说** —— "把 web 和 js 族加载上" → 模型调 `bundles {"action":"activate","bundles":["web","js"]}` → 代理发 `list_changed` → DSH 当场换工具集。
 3. **改 `config.json`** —— 代理 `fs.watch` 该文件，约 150ms 内生效。
 4. **CLI** —— `node src/cli.mjs use web js`（本质就是改 config.json）。
 5. **切预设** —— 面板「预设 → 读取」、`node src/cli.mjs preset use <名>`，或让模型调 `bundles {"action":"load-preset","preset":"<名>"}`；一次把勾选与裁剪档都换回来。
+6. **改外部工具位置** —— 面板「工具位置 → 选择… → 保存改动」，或 `node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe`；写的是 `child.env`，代理会重启 REA 子进程再握手（约 1~2 秒），同样不用重启 DSH。
 
 运行时切换会写回 `config.json`（`persistRuntimeSwitch: true`），重启后保持。
 
@@ -430,7 +431,7 @@ mcp__rea__bundles { "action": "remove-preset", "preset": "原生深挖" }
 
 **内核版本要求**：DSH 0.2.0 及以上（含 0.2.1-rc.5、0.2.2-alpha.x 这类预发布），`0.1.6-alpha.1` 起的旧线也仍在支持范围内。这个范围写在 `dsh-plugin/package.json` 的 `engines.dsh` 与 `@deepseek-ai/dsh` peer 里，**DSH 加载 bundle 时会真的拿它做判定**：不匹配就整个 bundle 被跳过 —— 设置页直接消失，而且默认不打日志。范围按 0.2.x 的每条预发布线显式列出，因为 semver 的预发布规则会让 `>=0.2.0-rc.1 <0.3.0-0` 这种写法在 pnpm/npm 眼里收不住 `0.2.1-rc.5`；`node test/maintenance.test.mjs` 的「DSH 内核兼容声明」一节会逐版本复算这一点。
 
-页面按**六个子菜单分区**（一级标签栏），每个分区里还有二级子菜单、筛选与分页——260 多个工具、13 个族、若干预设不再堆在一屏里滚动：
+页面按**七个子菜单分区**（一级标签栏），每个分区里还有二级子菜单、筛选与分页——260 多个工具、13 个族、若干预设不再堆在一屏里滚动：
 
 | 分区 | 里面有什么 | 子菜单 / 筛选 / 分页 |
 | --- | --- | --- |
@@ -439,6 +440,7 @@ mcp__rea__bundles { "action": "remove-preset", "preset": "原生深挖" }
 | **分组** | 自定义分组（可视化编辑：左边全部工具、右边已选、可拖可勾） | — |
 | **预设** | 命名预设：存下当前勾选与裁剪档，一键读取 | 二级：全部预设 / 按保存时间；名字筛选框；每页 5 个；**显示存放位置**（在插件目录之外，升级插件不会清掉） |
 | **工具** | 按名字或说明搜工具，看它属于哪些族、要花多少上下文 | 每页 12 个 |
+| **工具位置** | 39 个外部程序位置（objdump / tshark / gdb / Ghidra / adb …）：在哪、有没有配、路径对不对，点「选择…」浏览本机目录选，改完一起保存 | 名字筛选框；「只看已设置」开关 |
 | **更新与体检** | 本仓库 / REA 本体 / 工具覆盖三块结论 + 写动作 + 自动更新开关 | 「向 REA 实时查询」开关 |
 
 各分区要点：
@@ -449,6 +451,7 @@ mcp__rea__bundles { "action": "remove-preset", "preset": "原生深挖" }
 - **会话内实测**：DSH 工具注册表里真实存在的 `mcp__rea__*` 数量与字符数 —— 保存后约 1 秒跟随变化，用来确认热切换真的生效。
 - 状态灯显示 rea 服务器是 已连接 / 已在 MCP 管理里停用 / 启用但未连上；被停用时额外给出"去 MCP 管理启用"的指引。
 - **预设区块**：填名字存下当前勾选与裁剪档，每条预设都有「读取」「删除」，当前生效的那条会被标出来；预设引用的族若已不存在（自定义组被删/预设来自别的机器），会当场标红而不是静默失效。
+- **工具位置区块**：REA 自己不装、不更新外部工具，只按 `PATH` 或 `REA_*` 变量去找 —— 以前这些值只能手改 `config.json`，错一个字母就是 `capability_unavailable`。现在 39 个位置（按反汇编与调试 / 反编译器与 IDE / 托管代码与移动端 / 网络与信号 / 固件与系统 / 受限执行与构建 / 浏览器七组排列）全部列出来，每行显示：变量名、类型（文件 / 目录 / 命令 / URL）、当前值、以及**探到的状态**（正常 / 未设置 / 找不到 / 类型不对 + 原因）。点「选择…」在页面内浏览本机目录挑文件或目录；改完点「保存改动」一起写回 `child.env`。保存只走白名单（目录外的键一律拒绝），批量提交是原子的（有一条非法就整批不写）；裸命令名（如 `tshark`）会按 `PATHEXT` 在 `PATH` 里查，找不到只报「PATH 里找不到」，不会去执行它。
 - 「查工具属于哪个族」搜索框：在 263 个工具里按名字或说明搜。
 
 ```bash
@@ -518,32 +521,59 @@ dsh plugin --profile desktop add "https://github.com/MuyuYanran/dsh-rea-mcp-lite
   **改动 `child`（command/args/env）会触发子进程热重启**：代理杀掉旧 REA、用新配置重新 spawn、
   重放握手、重取工具列表，再向客户端发 `notifications/tools/list_changed`——
   所以补工具路径不必重启 DSH。（`activeBundles` / `lite` 这类则照旧走轻量热更新。）
+- 工具位置不再需要手改 JSON：面板「工具位置」页与 `node src/cli.mjs toolchains` 都写 `child.env`，
+  且只接受 `src/toolchains.mjs` 目录里的那 39 个键（防止回环面板变成任意环境注入入口）。
+  `toolchains list` 会逐个探测（`stat` + `PATH` 查找，**不执行**程序）并报告正常 / 找不到 / 类型不对。
 
 ## 自检
 
 ```bash
-node test/probe.mjs         # 28 项集成测试：握手 / 元工具 / 搜索 / 转发 / 热加载 / 热卸载 / 全量 / 自定义族 / 预设
-node test/plugin.test.mjs   # 91 项插件自检：假 Cordis 上下文驱动面板 API + 渲染设置页
-node test/maintenance.test.mjs # 190 项：归类打分 / 追加归类 / 工具覆盖 / 版本比较 / 临时真仓库的 git 快进 / 预设 / 预设独立存储 / DSH 内核兼容声明 / 面板新接口
-node test/panel-render.test.mjs # 68 项：用最小 React 运行时真的重渲染设置页（含「更新与体检」「预设」「跟随宿主语言」各分支）
+node test/probe.mjs         # 32 项集成测试：握手 / 元工具 / 搜索 / 转发 / 热加载 / 热卸载 / 全量 / 自定义族 / 预设 / 外部工具位置
+node test/plugin.test.mjs   # 112 项插件自检：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
+node test/maintenance.test.mjs # 198 项：归类打分 / 追加归类 / 工具覆盖 / 版本比较 / 临时真仓库的 git 快进 / 预设 / 预设独立存储 / DSH 内核兼容声明 / 面板新接口
+node test/panel-render.test.mjs # 88 项：用最小 React 运行时真的重渲染设置页（含「工具位置」「更新与体检」「预设」「跟随宿主语言」各分支）
+node test/panel-http.test.mjs # 15 项：真 node:http 服务器 + 真 fetch 打面板接口（含中文/空格路径、坏 JSON、越权键）
 node test/reload-child.mjs  # 6 项子进程热重启：改 child.env → 重启 REA → 重新握手 → 重取工具列表 → 通知客户端
 node test/check-config.mjs  # 用真实 config.json 拉起 REA，确认全部工具可达
 node e2e-check.mjs          # 9 项外部工具验收：真实代理 → 真实 REA → 真实 objdump/rizin/tshark/WABT/SQLite/Frida/Cutter
 node src/cli.mjs snapshot   # 重新生成工具成本快照 data/tools-model.json
 ```
 
-对应的 npm 脚本：`npm run test:panel` / `test:maintenance` / `test:reload` / `test:e2e` / `test:config` / `probe` / `snapshot` / `check` / `doctor` / `classify`。
+对应的 npm 脚本：`npm run test:panel` / `test:maintenance` / `test:render` / `test:http` / `test:reload` / `test:e2e` / `test:config` / `probe` / `snapshot` / `check` / `doctor` / `classify`。
 
 这些断言都不写死工具数量与 token 总量——它们随 REA 版本漂移（6.4.0 = 170 工具 / ~49k tok，
-6.7.0 = 207 工具 / ~26.9k tok，6.8.0 = 229 工具 / ~35.5k tok，6.10.1 = 263 工具 / 49.3k tok）。基准一律从快照文件派生。
+6.7.0 = 207 工具 / ~26.9k tok，6.8.0 = 229 工具 / ~35.5k tok，6.10.1 = 263 工具 / 50.0k tok）。基准一律从快照文件派生。
 
 改代码前建议先读 [AGENTS.md](AGENTS.md)：那里记了这个仓库的十条硬约束、代码地图、以及已经踩过的坑。
 
-## debug / formats / capture 三族的外部工具
+## 外部工具位置（面板「工具位置」页 / `toolchains`）
 
-这三族调用原生工具（objdump、rizin、GDB、tshark、WABT、sigrok-cli、Cutter），
-而 **REA 明确不安装它们**，只在运行时按 `PATH` 或 `REA_*_COMMAND` 找。因此需要在操作系统里单独装，
-并把绝对路径写进 `child.env`（见 `config.example.json`）。
+REA 只按 `PATH` 或 `REA_*` 变量找外部程序，它自己不装也不更新。这些位置以前只能手改 `config.json`，
+现在有两个写入口，都落在同一处（`child.env`）：
+
+```bash
+node src/cli.mjs toolchains list                       # 按分组列出 39 个位置 + 探测结果
+node src/cli.mjs toolchains list --no-probe            # 只报设没设，不碰文件系统
+node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe
+node src/cli.mjs toolchains set REA_GDB_COMMAND=gdb    # 裸命令名：按 PATHEXT 在 PATH 里找
+node src/cli.mjs toolchains clear REA_TSHARK_COMMAND
+```
+
+七个分组共 39 个键：反汇编与调试（objdump / rizin / gdb / pwndbg / Cutter）、反编译器与 IDE（Ghidra / IDA / JEB / kuna / Hopper）、
+托管代码与移动端（ILSpy / jadx / apktool / binwalk / adb）、网络与信号（tshark / capinfos / sigrok-cli / mitmdump）、
+固件与系统（dconf / xprop / unblob / WABT / wakaru / swiftc）、受限执行与构建（agentenv / docker / pwntools / 五个 prlimit）、
+浏览器（Chromium）。
+
+三条设计约束：
+
+- **只认目录里的键**。不在 `src/toolchains.mjs` 名单里的变量一律拒绝 —— 否则这个回环面板就是任意环境注入入口。
+- **探测不执行程序**。`stat` + `PATH` 查找就够回答「这个路径对不对」；跑一遍才能确认可用，等于把面板变成命令执行器。
+- **存的时候不做存在性校验**。可以先填好、稍后再装；探测结果只是提示，不阻止保存。但 URL 类键会校验协议（只收 http/https）。
+
+**REA 内部没有「扫描全部外部工具」的能力**：可用性是运行时逐个族判定的，失败就报 `capability_unavailable`。
+所以「这台机器到底缺什么」只能由网关自己算，`data/tools-model.json` 也回答不了这个问题。
+
+模型侧也能问：`maintenance {"action":"paths"}` 会把同一份清单以文本给出去，模型据此知道这台机器有没有装 tshark。
 
 本机的安装、选型理由、Windows 上的真实可用性（哪些通路被 REA 源码硬判平台而拒绝）、
 以及遇到的上游坑（Cutter 2.5.0 Windows 无法加载 Python 插件、缺 `libffi-8.dll` 等），

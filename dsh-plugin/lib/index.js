@@ -3,9 +3,10 @@
 // 它只做两件事：
 //   1. 读：把 rea-mcp-lite 的 config.json、工具成本快照（data/tools-model.json）、
 //      以及 DSH 工具注册表里的实测值汇总成一份状态给浏览器；
-//   2. 写：把勾选结果写回 config.json 的 activeBundles。
+//   2. 写：把勾选结果写回 config.json 的 activeBundles、把外部工具位置写回 child.env。
 // 它不碰 profile 的 cordis.patch.yml，也不接管 MCP 服务器本身 —— 那是「MCP 管理」的事。
-// 运行中的代理会监听 config.json 并发出 tools/list_changed，所以保存后约 1 秒生效、无需重启。
+// 运行中的代理会监听 config.json 并发出 tools/list_changed，所以保存后约 1 秒生效、无需重启；
+// 改 child.env 会重启 REA 子进程（启动参数只在 spawn 时定死），代理自己会做，也不用重启 DSH。
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,6 +29,13 @@ const REPO_ROOT = path.resolve(PACKAGE_ROOT, '..');
  */
 const BUNDLED_GATEWAY = path.join(PACKAGE_ROOT, 'gateway');
 const CHARS_PER_TOKEN = 3.6;
+/**
+ * 目录浏览一次最多返回多少行。
+ *
+ * 上限的目的是保护浏览器：`C:\Windows\System32` 这类目录有几万个文件，
+ * 一次性塞进响应会让页面卡死。截断时前端明说「还有更多」，而不是假装列全了。
+ */
+const BROWSE_LIMIT = 800;
 const MCP_CLIENT_PACKAGE = '@deepseek-ai/dsh-mcp-client';
 /** MCP 桥给工具起的名字是 mcp__<serverName>__<工具名>。 */
 const SERVER_NAME = 'rea';
@@ -385,6 +393,15 @@ export function computeState(input) {
     extrasByBundle.set(entry.bundle, list);
   }
 
+  // 工具位置：网关带 toolchains.mjs 时才有（null = 旧网关，面板隐藏这一页）。
+  const toolchains = input.toolchains ?? null;
+  if (toolchains !== null && toolchains.counts.missing > 0) {
+    warnings.push(`工具位置里有 ${toolchains.counts.missing} 个指到不存在的路径：相关族的工具会报不可用（见「工具位置」页）。`);
+  }
+  if (toolchains !== null && toolchains.counts.invalid > 0) {
+    warnings.push(`工具位置里有 ${toolchains.counts.invalid} 个类型不对（该填文件却填了目录，或反过来）。`);
+  }
+
   return {
     ok: true,
     gatewayRoot: input.root,
@@ -424,6 +441,9 @@ export function computeState(input) {
     presetStore: input.presetStore ?? null,
     // 更新开关（面板展示与写回都用它）。
     updates: input.updates ?? {},
+    // 外部工具位置（REA 靠 child.env 里的 REA_*_COMMAND / *_PATH 找本机程序）。
+    // null 表示网关还是旧版、没有 toolchains.mjs —— 面板据此隐藏整页。
+    toolchains,
     warnings,
   };
 }
@@ -490,13 +510,15 @@ export function apply(ctx, config) {
         issue: `这里不像 rea-mcp-lite 网关（缺 src/bundles.mjs）：${root}。请把本插件与网关放在同一仓库，或设置 REA_LITE_ROOT。`,
       });
     }
-    const [{ effectiveBundles, ALL_BUNDLE, extrasOf }, { loadConfig, CONFIG_PATH }, { readSnapshot, tokensOfChars }, { listPresets, presetReport, presetCost, presetIsCurrent }, storeModule] = await Promise.all([
+    const [{ effectiveBundles, ALL_BUNDLE, extrasOf }, { loadConfig, CONFIG_PATH }, { readSnapshot, tokensOfChars }, { listPresets, presetReport, presetCost, presetIsCurrent }, storeModule, toolchainModule] = await Promise.all([
       loadGatewayModule(root, 'src/bundles.mjs'),
       loadGatewayModule(root, 'src/config.mjs'),
       loadGatewayModule(root, 'src/snapshot.mjs'),
       loadGatewayModule(root, 'src/presets.mjs'),
       // 可选：旧网关没有这个模块，那就退化成「不显示存储位置」，别把整页拖垮。
       loadOptionalGatewayModule(root, 'src/preset-store.mjs'),
+      // 同上：工具位置目录是后加的，旧网关没有就整页不显示这一块。
+      loadOptionalGatewayModule(root, 'src/toolchains.mjs'),
     ]);
     const configPath = CONFIG_PATH ?? path.join(root, 'config.json');
     const config = loadConfig();
@@ -544,6 +566,10 @@ export function apply(ctx, config) {
       extras: typeof extrasOf === 'function' ? extrasOf(table, config.bundleExtras) : [],
       presets,
       presetStore: typeof storeModule?.describePresetStore === 'function' ? storeModule.describePresetStore() : null,
+      // 工具位置：只在网关带 toolchains.mjs 时给，面板据此决定显不显示这一页。
+      toolchains: typeof toolchainModule?.listToolchains === 'function'
+        ? toolchainModule.listToolchains(config.child?.env, { probe: true, fs, path })
+        : null,
     });
   };
 
@@ -957,6 +983,113 @@ export function apply(ctx, config) {
     throw new Error(`未知动作：${action || '(空)'}。可用：update-self / update-rea / refresh-snapshot / classify / refresh-all`);
   };
 
+  /**
+   * 保存外部工具位置：写进 config.child.env 的 REA_* 键。
+   *
+   * body: { env: { REA_TSHARK_COMMAND: 'D:/…/tshark.exe', REA_GDB_COMMAND: '' } }
+   * 空字符串 = 删掉这个键（回到「交给 PATH / REA 默认值」）。
+   *
+   * 只接受 toolchains.mjs 目录里的键：面板是回环 HTTP 接口，若不拦，任何本机程序
+   * 都能往 REA 子进程的 env 里塞任意变量（PATH、NODE_OPTIONS 之类），那就不是
+   * 「选择工具位置」而是「任意环境注入」了。
+   */
+  const saveToolchains = async (body) => {
+    const root = resolveGatewayRoot(configuredRoot);
+    if (!isGatewayRoot(root)) throw new Error(`找不到 rea-mcp-lite 网关：${root}`);
+    const [{ loadConfig, saveConfig, CONFIG_PATH }, toolchainModule] = await Promise.all([
+      loadGatewayModule(root, 'src/config.mjs'),
+      loadOptionalGatewayModule(root, 'src/toolchains.mjs'),
+    ]);
+    if (toolchainModule === null || typeof toolchainModule.setToolchains !== 'function') {
+      throw new Error('这个网关版本还没有工具位置目录（缺 src/toolchains.mjs），请更新 rea-mcp-lite。');
+    }
+    const patch = body?.env;
+    if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) throw new Error('env 必须是 { 键: 值 } 对象');
+    const keys = Object.keys(patch);
+    if (keys.length === 0) throw new Error('env 里没有任何键');
+    const configPath = CONFIG_PATH ?? path.join(root, 'config.json');
+    if (!probeWritable(configPath)) throw new Error(`配置文件不可写：${configPath}`);
+    const current = loadConfig();
+    // setToolchains 会先校验全部键再一次性合并；任何一条非法就整体不写，不留半份配置。
+    const result = toolchainModule.setToolchains(current, patch);
+    saveConfig(result.config);
+    const state = await buildState();
+    return {
+      ok: true,
+      saved: true,
+      applied: result.applied,
+      // 改 child.env 会让代理重启 REA 子进程；服务器没跑起来时只能是「待生效」。
+      restarted: state.server.phase === 'active' ? 'hot' : 'pending',
+      state,
+    };
+  };
+
+  /**
+   * 目录/文件浏览：面板上的「选择…」用它逐层点，而不是让用户手打绝对路径。
+   *
+   * 为什么自己实现而不复用 ctx.directoryPicker：那个 seam 只列**目录**（见
+   * @deepseek-ai/dsh-host-directory-picker 的 DirectoryListing），而工具位置里
+   * objdump.exe / tshark.exe / gdbinit / jar 都是**文件**。只服务回环，与其它路由同一道闸。
+   */
+  const browse = async (url) => {
+    const want = url.searchParams.get('want') === 'file' ? 'file' : 'dir';
+    const requested = url.searchParams.get('path');
+    const home = os.homedir();
+    const start = typeof requested === 'string' && requested.trim() !== '' ? path.resolve(requested.trim()) : home;
+    let stat;
+    try {
+      stat = fs.statSync(start);
+    } catch (error) {
+      throw new Error(error.code === 'ENOENT' ? `路径不存在：${start}` : String(error.message ?? error));
+    }
+    // 传进来的是文件（比如回填一个已选中的 exe）→ 列它所在目录，并把文件名标出来。
+    const dir = stat.isDirectory() ? start : path.dirname(start);
+    let dirents;
+    try {
+      dirents = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      throw new Error(error.code === 'EACCES' ? `没有权限读取：${dir}` : String(error.message ?? error));
+    }
+    const entries = [];
+    for (const dirent of dirents) {
+      let isDir = dirent.isDirectory();
+      const full = path.join(dir, dirent.name);
+      if (!isDir && dirent.isSymbolicLink()) {
+        // 目录链接要能点进去，否则 Program Files 之类下面的软链层级走不通。
+        try {
+          isDir = fs.statSync(full).isDirectory();
+        } catch {
+          continue;
+        }
+      }
+      if (!isDir && want === 'dir') continue;
+      entries.push({ name: dirent.name, path: full, kind: isDir ? 'dir' : 'file', hidden: dirent.name.startsWith('.') });
+    }
+    // 目录在前、同类按名字排：用户点两下就能走到目标，不用在一堆文件里翻。
+    entries.sort((left, right) => (left.kind === right.kind ? left.name.localeCompare(right.name) : left.kind === 'dir' ? -1 : 1));
+    const capped = entries.length > BROWSE_LIMIT;
+    const crumbs = [];
+    let cursor = dir;
+    for (;;) {
+      const parent = path.dirname(cursor);
+      crumbs.unshift({ name: parent === cursor ? cursor : path.basename(cursor) || cursor, path: cursor });
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+    return {
+      ok: true,
+      want,
+      path: dir,
+      // 传进来的是文件时，把它单独标出来，前端好把光标放在它上面。
+      selected: stat.isDirectory() ? null : start,
+      parent: path.dirname(dir) === dir ? null : path.dirname(dir),
+      home,
+      crumbs,
+      entries: capped ? entries.slice(0, BROWSE_LIMIT) : entries,
+      truncated: capped,
+    };
+  };
+
   const handler = async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (!isLoopback(req)) {
@@ -1003,6 +1136,14 @@ export function apply(ctx, config) {
       }
       if (route === '/maintenance' && req.method === 'POST') {
         sendJson(res, 200, await runMaintenance(await readJsonBody(req)));
+        return;
+      }
+      if (route === '/toolchains' && req.method === 'GET') {
+        sendJson(res, 200, await browse(url));
+        return;
+      }
+      if (route === '/toolchains' && req.method === 'POST') {
+        sendJson(res, 200, await saveToolchains(await readJsonBody(req)));
         return;
       }
       sendJson(res, 404, { error: `未知接口：${route}` });

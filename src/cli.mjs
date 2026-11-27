@@ -11,6 +11,7 @@ import { presetStorePath, describePresetStore } from './preset-store.mjs';
 import { buildSnapshot, writeSnapshot, readSnapshot, SNAPSHOT_PATH, tokensOfChars } from './snapshot.mjs';
 import { normalizePresetName, capturePreset, listPresets, applyPreset, presetReport, presetCost, removePreset, presetIsCurrent } from './presets.mjs';
 import { probeTools } from './probe-client.mjs';
+import { listToolchains, setToolchains } from './toolchains.mjs';
 import { classifyTools, buildClassifierPrompt } from './classify.mjs';
 import {
   checkSelfUpdate,
@@ -478,6 +479,56 @@ else if (command === 'update-self') {
   }
   saveConfig({ ...config, activeBundles: [...new Set(rest)] });
   console.log(`已设为加载：${[...new Set(rest)].join(', ') || '（无）'}。DSH 在运行时将自动热更新。`);
+} else if (command === 'toolchains' || command === 'paths') {
+  // 外部工具位置：node src/cli.mjs toolchains [list|set KEY=值 …|clear KEY …]
+  const sub = rest[0] ?? 'list';
+  const config = loadConfig();
+  if (sub === 'list') {
+    const report = listToolchains(config.child.env, { probe: !rest.includes('--no-probe') });
+    let group = '';
+    for (const row of report.rows) {
+      if (row.group !== group) {
+        group = row.group;
+        const def = report.groups.find((entry) => entry.id === group);
+        console.log(`\n${def ? def.label : group}`);
+      }
+      const mark = row.status === 'ok' ? '✓' : row.status === 'unset' ? '·' : '✗';
+      console.log(`  ${mark} ${row.env.padEnd(32)} ${row.value || '（未设置）'}`);
+      if (row.reason && row.status !== 'unset') console.log(`      ${row.reason}`);
+    }
+    console.log(`\n已设置 ${report.counts.set}/${report.counts.total}；正常 ${report.counts.ok}，缺失 ${report.counts.missing}，类型不对 ${report.counts.invalid}。`);
+    console.log('设置：node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe  清除：toolchains clear REA_TSHARK_COMMAND');
+  } else if (sub === 'set' || sub === 'clear') {
+    const patch = {};
+    for (const item of rest.slice(1)) {
+      const at = item.indexOf('=');
+      if (sub === 'clear') patch[item] = '';
+      else if (at <= 0) {
+        console.error(`参数要写成 KEY=值：${item}`);
+        process.exit(1);
+      } else patch[item.slice(0, at)] = item.slice(at + 1);
+    }
+    if (Object.keys(patch).length === 0) {
+      console.error('至少给一个键。');
+      process.exit(1);
+    }
+    const result = (() => {
+      try {
+        return setToolchains(config, patch);
+      } catch (error) {
+        // 校验失败是「用户填错了」，不是程序崩了：给一行原因，别抖栈。
+        console.error(`没有保存：${error?.message ?? error}`);
+        process.exit(1);
+      }
+    })();
+    saveConfig(result.config);
+    const changed = [...result.applied, ...result.removed.map((key) => `${key}（已清除）`)];
+    console.log(`已保存：${changed.join('、') || '（没有变化）'}。`);
+    console.log('代理会监听 config.json 并重启 REA 子进程，约 1~2 秒生效。');
+  } else {
+    console.error('用法：node src/cli.mjs toolchains list [--no-probe] | set KEY=值 … | clear KEY …');
+    process.exit(1);
+  }
 } else if (command === 'preset' || command === 'presets') runPreset();
 else if (command === 'bundles' || command === 'custom') {
   // 自定义族管理：node src/cli.mjs custom <list|add|remove>
@@ -514,6 +565,7 @@ else if (command === 'bundles' || command === 'custom') {
   console.error(
     '用法：node src/cli.mjs status | list | use <族名…> | all | none | snapshot\n' +
       '      preset [list|show|save|use|remove] <名>        把勾选与裁剪档存成命名预设、一键切回\n' +
+      '      toolchains [list|set|clear]                  外部工具位置（REA_* 路径变量）\n' +
       '      custom [list|add|remove]                     自定义功能族\n' +
       '      classify [--apply] [--set tool=bundle,…]   把 REA 新版新增工具归族\n' +
       '      check | doctor                            更新与工具覆盖体检\n' +

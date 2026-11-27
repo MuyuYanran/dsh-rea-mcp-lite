@@ -1,6 +1,6 @@
 ---
 name: rea-tool-gateway
-description: Use when REA tools appear as the mcp__rea__ meta tools (search_tools / tool_schema / call_tool / bundles / maintenance) instead of the full set (263 tools on REA 6.10.1). Explains how to reach every REA reverse-engineering tool through the gateway, when to load a bundle, how to switch tool sets at runtime, and how to check/apply gateway and REA updates plus classify newly added tools.
+description: Use when REA tools appear as the mcp__rea__ meta tools (search_tools / tool_schema / call_tool / bundles / maintenance) instead of the full set (263 tools on REA 6.10.1). Explains how to reach every REA reverse-engineering tool through the gateway, when to load a bundle, how to switch tool sets at runtime, where external tools live on this machine (maintenance action=paths), and how to check/apply gateway and REA updates plus classify newly added tools.
 metadata:
   version: "1"
 ---
@@ -54,7 +54,14 @@ mcp__rea__bundles { "action": "set",        "bundles": ["js","web"] }# 直接替
 mcp__rea__maintenance { "action": "report" }    # 本仓库 / REA 本体 / 工具覆盖（默认只读）
 mcp__rea__maintenance { "action": "classify" }  # 未归族的新工具 + 建议（含给你判断的题面）
 mcp__rea__maintenance { "action": "snapshot" }  # 刷新工具成本快照
+mcp__rea__maintenance { "action": "paths" }     # 外部工具位置（objdump/tshark/gdb…在哪、配没配、路径对不对）
 ```
+
+`paths` 回答「这台机器到底有没有装某个外部工具」。REA 自己不装也不更新它们，只按 `PATH` 或
+`REA_*` 变量找；缺了就是运行时 `capability_unavailable`。看到某族的工具报不可用、或者要判断能不能
+做外部二进制分析（`e2e-check` 那类），先查这里，别靠猜。改这些位置：面板「工具位置」页，或
+`node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe`（写 `child.env`，代理会自动重启
+REA 子进程）。
 
 `report` 里的「未归族」意味着 REA 升级后新增的工具还没进任何族：**这些工具仍然能用 `call_tool`
 调用**，只是不会被 `bundles` 加载进来。要用族的方式用它们，先归类：

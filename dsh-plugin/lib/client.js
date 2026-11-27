@@ -104,7 +104,45 @@ window.__ModuleLoader__.load({
         tabGroups: '分组',
         tabPresets: '预设',
         tabTools: '工具',
+        tabPaths: '工具位置',
         tabMaint: '更新与体检',
+        // ── 工具位置 ──
+        pathsTitle: '外部工具位置',
+        pathsHint: 'REA 不安装、不更新外部程序，只按 PATH 或下面这些环境变量去找。填好这里，需要它们的工具才不会报「能力不可用」。留空 = 不指定，交给 PATH 与 REA 默认值。',
+        pathsSaveAll: '保存改动',
+        pathsSaving: '保存中…',
+        pathsSaved: '已保存，正在重启 REA 子进程…',
+        pathsSavedPending: '已保存。REA 没在运行，下次启动时生效。',
+        pathsNothingToSave: '没有改动。',
+        pathsReload: '重新探测',
+        pathsPick: '选择…',
+        pathsClear: '清空',
+        pathsUnset: '未设置',
+        pathsOk: '已找到',
+        pathsMissing: '找不到',
+        pathsInvalid: '类型不对',
+        pathsUnknown: '未探测',
+        pathsFilterPlaceholder: '按变量名或程序名筛选…',
+        pathsOnlySet: '只看已设置',
+        pathsCount: '{set}/{total} 已设置',
+        pathsProbeNote: '探测只检查文件是否存在，不会执行你填的程序。能在 PATH 里找到的裸命令名也算已找到。',
+        pathsBrowseTitle: '选择位置',
+        pathsBrowseDir: '目录',
+        pathsBrowseFile: '文件',
+        pathsBrowseUp: '上一级',
+        pathsBrowseHome: '主目录',
+        pathsBrowseHere: '用这个目录',
+        pathsBrowsePick: '选择',
+        pathsBrowseEmpty: '这个目录里没有匹配项。',
+        pathsBrowseTruncated: '条目太多，只列出前 {n} 个。请往更具体的目录走。',
+        pathsBrowseLoading: '读取中…',
+        pathsBrowseParent: '上级',
+        pathsNotWritable: '配置文件不可写，改动无法保存。',
+        pathsKindCommand: '可执行文件 / 命令名',
+        pathsKindFile: '文件',
+        pathsKindDir: '目录',
+        pathsKindUrl: 'URL',
+        pathsDirty: '{n} 项待保存',
         segAll: '全部',
         segBuiltin: '内置',
         segCustom: '自定义',
@@ -282,7 +320,45 @@ window.__ModuleLoader__.load({
         tabGroups: 'Groups',
         tabPresets: 'Presets',
         tabTools: 'Tools',
+        tabPaths: 'Tool locations',
         tabMaint: 'Updates & health',
+        // ── tool locations ──
+        pathsTitle: 'External tool locations',
+        pathsHint: 'REA never installs or updates external programs: it finds them on PATH or through the variables below. Fill these in and the tools that need them stop reporting "capability unavailable". Leave one blank to stop specifying it and fall back to PATH / REA defaults.',
+        pathsSaveAll: 'Save changes',
+        pathsSaving: 'Saving…',
+        pathsSaved: 'Saved. Restarting the REA child process…',
+        pathsSavedPending: 'Saved. REA is not running, so it applies at next start.',
+        pathsNothingToSave: 'Nothing changed.',
+        pathsReload: 'Probe again',
+        pathsPick: 'Choose…',
+        pathsClear: 'Clear',
+        pathsUnset: 'Not set',
+        pathsOk: 'Found',
+        pathsMissing: 'Not found',
+        pathsInvalid: 'Wrong type',
+        pathsUnknown: 'Not probed',
+        pathsFilterPlaceholder: 'Filter by variable or program name…',
+        pathsOnlySet: 'Set only',
+        pathsCount: '{set}/{total} set',
+        pathsProbeNote: 'Probing only checks that the file exists; it never runs what you typed. A bare command name found on PATH also counts as found.',
+        pathsBrowseTitle: 'Choose a location',
+        pathsBrowseDir: 'Folders',
+        pathsBrowseFile: 'Files',
+        pathsBrowseUp: 'Up one level',
+        pathsBrowseHome: 'Home',
+        pathsBrowseHere: 'Use this folder',
+        pathsBrowsePick: 'Choose',
+        pathsBrowseEmpty: 'Nothing matching in this folder.',
+        pathsBrowseTruncated: 'Too many entries; showing the first {n}. Narrow down the folder.',
+        pathsBrowseLoading: 'Reading…',
+        pathsBrowseParent: 'Parent',
+        pathsNotWritable: 'The config file is not writable, so changes cannot be saved.',
+        pathsKindCommand: 'Executable / command name',
+        pathsKindFile: 'File',
+        pathsKindDir: 'Folder',
+        pathsKindUrl: 'URL',
+        pathsDirty: '{n} unsaved',
         segAll: 'All',
         segBuiltin: 'Built-in',
         segCustom: 'Custom',
@@ -551,6 +627,23 @@ window.__ModuleLoader__.load({
       '.realp-preset-name{max-width:230px}',
       '.realp-preset-note{max-width:300px}',
       '.realp-preset-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto}',
+      // ── 工具位置 ──
+      '.realp-paths-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
+      '.realp-paths-toolbar .realp-input{width:auto;flex:1 1 220px}',
+      '.realp-pathgroup{display:flex;flex-direction:column;gap:6px;margin-top:10px}',
+      '.realp-pathrow-input{display:flex;align-items:center;gap:6px;margin-top:6px}',
+      '.realp-pathrow-input .realp-input{flex:1 1 auto;font-family:var(--dsw-alias-font-mono,ui-monospace,monospace)}',
+      // 选择器是一层浮起的卡片，不占据文档流高度之外的东西（没有 portal，也不遮罩整页）。
+      '.realp-browse{display:flex;flex-direction:column;gap:8px;margin-top:14px;padding:12px;border:1px solid var(--dsw-alias-brand-primary);border-radius:12px;background:var(--dsw-alias-bg-layer-1)}',
+      '.realp-browse-crumbs{display:flex;align-items:center;gap:2px;flex-wrap:wrap;font-size:11px}',
+      '.realp-browse-crumb{display:inline-flex;align-items:center;gap:2px}',
+      '.realp-browse-path{font-family:var(--dsw-alias-font-mono,ui-monospace,monospace);font-size:11px;color:var(--dsw-alias-label-secondary);word-break:break-all}',
+      '.realp-browse-list{max-height:260px;overflow:auto;display:flex;flex-direction:column;gap:2px}',
+      '.realp-browserow{display:flex;align-items:center;gap:8px;width:100%;padding:5px 8px;border:0;border-radius:7px;background:transparent;color:inherit;font:inherit;font-size:12px;text-align:left;cursor:pointer}',
+      '.realp-browserow:hover{background:var(--dsw-alias-bg-layer-2)}',
+      '.realp-browserow-on{background:var(--dsw-alias-bg-layer-2);outline:1px solid var(--dsw-alias-brand-primary)}',
+      '.realp-browserow-icon{width:12px;flex:0 0 auto;color:var(--dsw-alias-label-secondary)}',
+      '.realp-drop-hint{font-size:11px;color:var(--dsw-alias-label-secondary)}',
     ].join('');
 
     /**
@@ -802,6 +895,17 @@ window.__ModuleLoader__.load({
       // 分页：每页条数与当前页
       var [page, setPage] = useState(1);
       var [toolPage, setToolPage] = useState(1);
+      // ── 工具位置（同样追加在末尾） ──
+      // 草稿表：{ REA_X_COMMAND: '用户正在编辑的值' }，null 值表示「清空」。
+      var [pathsDraft, setPathsDraft] = useState({});
+      var [pathsFilter, setPathsFilter] = useState('');
+      var [pathsOnlySet, setPathsOnlySet] = useState(false);
+      // 正在浏览哪个键（null = 选择器关闭）。
+      var [browseFor, setBrowseFor] = useState(null);
+      var [browseState, setBrowseState] = useState(null);
+      var [pathsBusy, setPathsBusy] = useState(false);
+      var [pathsError, setPathsError] = useState('');
+      // 选择器里「只看某个扩展名」不单独做 state：目录优先、文件名筛选靠输入框已经够。
       var pollRef = useRef(null);
 
       var t = makeT(locale);
@@ -991,6 +1095,104 @@ window.__ModuleLoader__.load({
           .then(function () {
             setBusy(false);
           });
+      }
+
+      // ── 工具位置（config.child.env 里的 REA_* 路径键） ────────────────────
+
+      /** 某一行的当前生效值（草稿优先）。 */
+      function pathValue(row) {
+        var draft = pathsDraft[row.env];
+        if (draft !== undefined) return draft;
+        return row.value;
+      }
+
+      /** 有没有未保存的改动。 */
+      function pathsDirtyCount() {
+        var rows = (state.toolchains && state.toolchains.rows) || [];
+        var count = 0;
+        for (var index = 0; index < rows.length; index += 1) {
+          if (pathsDraft[rows[index].env] !== undefined) count += 1;
+        }
+        return count;
+      }
+
+      function setPathDraft(name, value) {
+        setPathsDraft(function (previous) {
+          var next = Object.assign({}, previous);
+          next[name] = value;
+          return next;
+        });
+      }
+
+      function clearPathDraft(name) {
+        setPathDraft(function (previous) {
+          var next = Object.assign({}, previous);
+          delete next[name];
+          return next;
+        });
+      }
+
+      function savePaths() {
+        if (pathsDirtyCount() === 0) {
+          setNote(t('pathsNothingToSave'));
+          return;
+        }
+        setPathsError('');
+        setPathsBusy(true);
+        setNote('');
+        var payload = {};
+        var rows = (state.toolchains && state.toolchains.rows) || [];
+        for (var index = 0; index < rows.length; index += 1) {
+          var name = rows[index].env;
+          if (pathsDraft[name] !== undefined) payload[name] = pathsDraft[name];
+        }
+        api('toolchains', { env: payload })
+          .then(function (next) {
+            setState(next.state);
+            setPathsDraft({});
+            setNote(next.restarted === 'hot' ? t('pathsSaved') : t('pathsSavedPending'));
+            // 子进程重启+重新握手要一两秒，注册表里的实测值随后才刷。
+            pollAfterSave();
+          })
+          .catch(function (failure) {
+            setPathsError(String(failure.message || failure));
+          })
+          .then(function () {
+            setPathsBusy(false);
+          });
+      }
+
+      /** 打开选择器，从这一行已有的值（或主目录）开始。 */
+      function openBrowse(row) {
+        var current = pathValue(row) || '';
+        setBrowseFor({ env: row.env, kind: row.kind, label: row.label });
+        setPathsError('');
+        setBrowseState({ loading: true, path: '', entries: [], crumbs: [], want: row.kind === 'dir' ? 'dir' : 'file', selected: null });
+        loadBrowse(current, row.kind === 'dir' ? 'dir' : 'file');
+      }
+
+      function loadBrowse(target, want) {
+        var query = 'toolchains?want=' + encodeURIComponent(want || 'file');
+        if (target) query += '&path=' + encodeURIComponent(target);
+        api(query)
+          .then(function (next) {
+            setBrowseState({ loading: false, path: next.path, entries: next.entries || [], crumbs: next.crumbs || [], want: next.want, selected: next.selected, truncated: next.truncated === true, parent: next.parent, home: next.home });
+          })
+          .catch(function (failure) {
+            setPathsError(String(failure.message || failure));
+            setBrowseState(function (previous) { return Object.assign({}, previous, { loading: false }); });
+          });
+      }
+
+      function closeBrowse() {
+        setBrowseFor(null);
+        setBrowseState(null);
+      }
+
+      /** 选中当前目录（want=dir）或选中某个文件（want=file）。 */
+      function pickPath(chosen) {
+        if (browseFor !== null) setPathDraft(browseFor.env, chosen);
+        closeBrowse();
       }
 
       // ── 预设（保存/读取/删除当前这套视角） ────────────────────────────────
@@ -1239,6 +1441,29 @@ window.__ModuleLoader__.load({
       var toolSlice = toolMatches.slice((currentToolPage - 1) * TOOL_PAGE_SIZE, currentToolPage * TOOL_PAGE_SIZE);
 
       var activeCount = allBundles.filter(function (bundle) { return bundle.active; }).length;
+
+      // ── 工具位置：按分组筛出来，页面按 GROUPS 的顺序渲染 ────────────────
+      var toolchains = state.toolchains || null;
+      var pathRows = (toolchains && toolchains.rows) || [];
+      var pathsQuery = pathsFilter.trim().toLowerCase();
+      var pathDirty = pathsDirtyCount();
+      var visiblePaths = pathRows.filter(function (row) {
+        if (pathsOnlySet && !row.set && pathsDraft[row.env] === undefined) return false;
+        if (pathsQuery === '') return true;
+        return (
+          row.env.toLowerCase().indexOf(pathsQuery) >= 0 ||
+          row.label.toLowerCase().indexOf(pathsQuery) >= 0 ||
+          (row.value || '').toLowerCase().indexOf(pathsQuery) >= 0
+        );
+      });
+      // 分组顺序来自宿主给的 groups；宿主没给就按出现的顺序兜底。
+      var pathGroups = [];
+      var groupOrder = (toolchains && toolchains.groups) || [];
+      for (var groupIndex = 0; groupIndex < groupOrder.length; groupIndex += 1) {
+        var groupId = groupOrder[groupIndex].id;
+        var members = visiblePaths.filter(function (row) { return row.group === groupId; });
+        if (members.length > 0) pathGroups.push({ def: groupOrder[groupIndex], rows: members });
+      }
       var usedPct = state.totalTokens > 0 ? (state.activeTokens / state.totalTokens) * 100 : 0;
 
       var TABS = [
@@ -1247,8 +1472,10 @@ window.__ModuleLoader__.load({
         { id: 'groups', label: t('tabGroups'), badge: customBundles.length },
         { id: 'presets', label: t('tabPresets'), badge: presets.length },
         { id: 'tools', label: t('tabTools') },
+        // 只有网关带 toolchains.mjs 时才出现：旧网关下 state.toolchains 是 null。
+        state.toolchains ? { id: 'paths', label: t('tabPaths') } : null,
         { id: 'maint', label: t('tabMaint') },
-      ];
+      ].filter(Boolean);
 
       return h(
         'div',
@@ -1914,6 +2141,226 @@ window.__ModuleLoader__.load({
                 total: toolMatches.length,
                 onGo: function (next) { setToolPage(next); },
               }),
+            )
+          : null,
+
+        // ── 分区：工具位置 ──
+        // 整块都挂在 toolchains 上：旧网关（没有 src/toolchains.mjs）连标签都不出现，
+        // 免得用户点进来看到一页「本页不可用」。
+        tab === 'paths' && toolchains !== null
+          ? h(
+              'div',
+              { className: 'realp-section' },
+              h(
+                'div',
+                { className: 'realp-section-head' },
+                h('h3', null, t('pathsTitle')),
+                h(
+                  'div',
+                  { className: 'realp-actions' },
+                  pathDirty > 0 ? h('span', { className: 'realp-pill' }, t('pathsDirty', { n: pathDirty })) : null,
+                  h(
+                    'button',
+                    { className: 'realp-btn realp-btn-primary', onClick: savePaths, disabled: pathsBusy || state.writable === false },
+                    pathsBusy ? t('pathsSaving') : t('pathsSaveAll'),
+                  ),
+                ),
+              ),
+              h('p', { className: 'realp-section-hint' }, t('pathsHint')),
+              state.writable === false
+                ? h('div', { className: 'realp-note realp-note-warn' }, t('pathsNotWritable'))
+                : null,
+              pathsError !== ''
+                ? h('div', { className: 'realp-note realp-note-error' }, pathsError)
+                : null,
+              h(
+                'div',
+                { className: 'realp-paths-toolbar' },
+                h('input', {
+                  className: 'realp-input',
+                  placeholder: t('pathsFilterPlaceholder'),
+                  value: pathsFilter,
+                  onChange: function (event) { setPathsFilter(event.target.value); },
+                }),
+                h(
+                  'label',
+                  { className: 'realp-maint-switch' },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: pathsOnlySet,
+                    onChange: function (event) { setPathsOnlySet(event.target.checked); },
+                  }),
+                  t('pathsOnlySet'),
+                ),
+                h('span', { className: 'realp-pill' }, t('pathsCount', { set: toolchains.counts.set, total: toolchains.counts.total })),
+                toolchains.counts.missing > 0 ? h('span', { className: 'realp-tag realp-tag-warn' }, t('pathsMissing') + ' ' + toolchains.counts.missing) : null,
+                toolchains.counts.invalid > 0 ? h('span', { className: 'realp-tag realp-tag-warn' }, t('pathsInvalid') + ' ' + toolchains.counts.invalid) : null,
+              ),
+              pathGroups.length === 0
+                ? h('div', { className: 'realp-empty' }, t('noMatch'))
+                : pathGroups.map(function (group) {
+                      return h(
+                        'div',
+                        { className: 'realp-pathgroup', key: 'pg-' + group.def.id },
+                        h('div', { className: 'realp-col-head' }, locale === 'en' ? group.def.labelEn : group.def.label),
+                        h(
+                          'div',
+                          { className: 'realp-list' },
+                          group.rows.map(function (row) {
+                            var value = pathValue(row);
+                            var dirty = pathsDraft[row.env] !== undefined;
+                            // 草稿没保存时状态未知（宿主给的是上一次探测的结果）。
+                            var status = dirty ? 'unknown' : row.status;
+                            var tone = status === 'ok' ? 'realp-dot-ok' : status === 'missing' || status === 'invalid' ? 'realp-dot-bad' : status === 'unset' ? '' : 'realp-dot-warn';
+                            var statusText =
+                              status === 'ok' ? t('pathsOk')
+                                : status === 'missing' ? t('pathsMissing')
+                                  : status === 'invalid' ? t('pathsInvalid')
+                                    : status === 'unset' ? t('pathsUnset')
+                                      : t('pathsUnknown');
+                            return h(
+                              'div',
+                              { className: 'realp-row' + (dirty ? ' realp-row-on' : ''), key: 'pr-' + row.env },
+                              h('span', { className: 'realp-dot ' + tone }),
+                              h(
+                                'div',
+                                { className: 'realp-grow' },
+                                h(
+                                  'div',
+                                  { className: 'realp-row-title' },
+                                  h('code', null, row.env),
+                                  h('span', { className: 'realp-tag' }, row.label),
+                                  h('span', { className: 'realp-tag realp-tag-off' }, t(
+                                    row.kind === 'dir' ? 'pathsKindDir' : row.kind === 'url' ? 'pathsKindUrl' : row.kind === 'file' ? 'pathsKindFile' : 'pathsKindCommand',
+                                  )),
+                                  h('span', { className: 'realp-tag' }, statusText),
+                                  dirty ? h('span', { className: 'realp-tag realp-tag-warn' }, t('pathsDirty', { n: 1 })) : null,
+                                ),
+                                h('div', { className: 'realp-row-hint' }, row.hint),
+                                row.reason && status !== 'ok' ? h('div', { className: 'realp-row-hint' }, row.reason) : null,
+                                h(
+                                  'div',
+                                  { className: 'realp-pathrow-input' },
+                                  h('input', {
+                                    className: 'realp-input',
+                                    value: value,
+                                    placeholder: row.kind === 'url' ? 'http://127.0.0.1:8425/mcp' : row.kind === 'dir' ? 'D:\\…' : 'D:\\…\\program.exe 或 PATH 里的命令名',
+                                    onChange: function (event) { setPathDraft(row.env, event.target.value); },
+                                  }),
+                                  row.kind === 'url'
+                                    ? null
+                                    : h(
+                                        'button',
+                                        { className: 'realp-btn', onClick: function () { openBrowse(row); }, disabled: busy },
+                                        t('pathsPick'),
+                                      ),
+                                  h(
+                                    'button',
+                                    {
+                                      className: 'realp-btn',
+                                      onClick: function () { clearPathDraft(row.env); setPathDraft(row.env, ''); },
+                                      title: t('pathsClear'),
+                                    },
+                                    t('pathsClear'),
+                                  ),
+                                  dirty
+                                    ? h(
+                                        'button',
+                                        { className: 'realp-btn', onClick: function () { clearPathDraft(row.env); }, title: t('pathsReload') },
+                                        '↺',
+                                      )
+                                    : null,
+                                ),
+                              ),
+                            );
+                          }),
+                        ),
+                      );
+                    }),
+              h('p', { className: 'realp-foot' }, t('pathsProbeNote')),
+
+              // 选择器：一层目录 + 面包屑。只有回环页面能用，数据来自 /rea-lite/toolchains。
+              browseFor === null || browseState === null
+                ? null
+                : h(
+                    'div',
+                    { className: 'realp-browse' },
+                    h(
+                      'div',
+                      { className: 'realp-section-head' },
+                      h('h3', null, t('pathsBrowseTitle') + ' · ' + browseFor.label),
+                      h(
+                        'div',
+                        { className: 'realp-actions' },
+                        h('button', { className: 'realp-btn', onClick: closeBrowse }, t('cancel')),
+                      ),
+                    ),
+                    h('div', { className: 'realp-browse-crumbs' },
+                      h(
+                        'button',
+                        { className: 'realp-link', onClick: function () { loadBrowse(browseState.home, browseState.want); } },
+                        t('pathsBrowseHome'),
+                      ),
+                      (browseState.crumbs || []).map(function (crumb) {
+                        return h(
+                          'span',
+                          { className: 'realp-browse-crumb', key: 'crumb-' + crumb.path },
+                          h('span', { className: 'realp-maint-arrow' }, '/'),
+                          h('button', { className: 'realp-link', onClick: function () { loadBrowse(crumb.path, browseState.want); } }, crumb.name),
+                        );
+                      }),
+                    ),
+                    h('div', { className: 'realp-browse-path' }, browseState.path || '…'),
+                    browseState.loading
+                      ? h('div', { className: 'realp-empty' }, t('pathsBrowseLoading'))
+                      : h(
+                          'div',
+                          { className: 'realp-browse-list' },
+                          browseState.parent
+                            ? h(
+                                'button',
+                                { className: 'realp-browserow', onClick: function () { loadBrowse(browseState.parent, browseState.want); } },
+                                h('span', { className: 'realp-browserow-icon' }, '↑'),
+                                h('span', { className: 'realp-grow' }, t('pathsBrowseUp')),
+                              )
+                            : null,
+                          (browseState.entries || []).length === 0
+                            ? h('div', { className: 'realp-empty' }, t('pathsBrowseEmpty'))
+                            : (browseState.entries || []).map(function (entry) {
+                                var isFile = entry.kind === 'file';
+                                return h(
+                                  'button',
+                                  {
+                                    className: 'realp-browserow' + (browseState.selected === entry.path ? ' realp-browserow-on' : ''),
+                                    key: 'be-' + entry.path,
+                                    onClick: function () {
+                                      if (isFile) pickPath(entry.path);
+                                      else loadBrowse(entry.path, browseState.want);
+                                    },
+                                    title: entry.path,
+                                  },
+                                  h('span', { className: 'realp-browserow-icon' }, isFile ? '·' : '▸'),
+                                  h('span', { className: 'realp-grow' }, entry.name),
+                                  isFile
+                                    ? h('span', { className: 'realp-tag realp-tag-on' }, t('pathsBrowsePick'))
+                                    : null,
+                                );
+                              }),
+                        ),
+                    browseState.truncated === true
+                      ? h('div', { className: 'realp-note realp-note-warn' }, t('pathsBrowseTruncated', { n: browseState.entries.length }))
+                      : null,
+                    h(
+                      'div',
+                      { className: 'realp-actions' },
+                      h(
+                        'button',
+                        { className: 'realp-btn realp-btn-primary', onClick: function () { pickPath(browseState.path); }, disabled: browseState.loading },
+                        browseState.want === 'dir' ? t('pathsBrowseHere') : t('pathsBrowsePick'),
+                      ),
+                      browseState.want === 'dir' ? null : h('span', { className: 'realp-drop-hint' }, t('pathsBrowseDir') + ' ▸ / ' + t('pathsBrowseFile')),
+                    ),
+                  ),
             )
           : null,
 

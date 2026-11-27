@@ -275,7 +275,8 @@ const happyClassify = {
  * expanded, editing, draftId, draftLabel, draftTools, customError, allTools,
  * toolFilter, pickedBundle, report, maintBusy, maintLog, maintError, classify, maintLive,
  * presetName, presetNote, presetError,
- * tab, bundleSeg, presetSeg, bundleFilter, presetFilter, bundleChip, page, toolPage。
+ * tab, bundleSeg, presetSeg, bundleFilter, presetFilter, bundleChip, page, toolPage,
+ * pathsDraft, pathsFilter, pathsOnlySet, browseFor, browseState, pathsBusy, pathsError。
  * 新 state 一律追加在末尾（插在中间会让后面所有槽位错位，已经踩过一次）。
  */
 const HOOK = {
@@ -313,6 +314,14 @@ const HOOK = {
   bundleChip: 30,
   page: 31,
   toolPage: 32,
+  // ── 工具位置（2026-11-28 新增，同样追加在末尾）
+  pathsDraft: 33,
+  pathsFilter: 34,
+  pathsOnlySet: 35,
+  browseFor: 36,
+  browseState: 37,
+  pathsBusy: 38,
+  pathsError: 39,
 };
 
 // ── 1. 首屏（state=null） ───────────────────────────────────────────────────
@@ -618,6 +627,124 @@ console.log('\n分区：工具');
   check('工具列表分页（一页 12 条，不一次铺 30 条）', !text.includes('tool_25'), text.slice(0, 100));
   check('工具分区有分页器', text.includes('上一页') && text.includes('第 1 / 3 页'));
   check('工具分区有说明', text.includes('按名字或说明搜工具'));
+}
+
+// ── 8b. 分区：工具位置 ─────────────────────────────────────────────────────
+
+/** 工具位置目录的测试数据：一行已设好（ok）、一行路径不存在、一行类型不对、一行没设。 */
+function baseToolchains(overrides = {}) {
+  const rows = [
+    {
+      env: 'REA_TSHARK_COMMAND', group: 'network', kind: 'command', label: 'tshark',
+      hint: '抓包解析；capture 族的主力', hintEn: 'Packet capture parsing', value: 'D:/tools/tshark.exe',
+      set: true, status: 'ok', reason: '', resolved: 'D:/tools/tshark.exe',
+    },
+    {
+      env: 'REA_RIZIN_COMMAND', group: 'disasm', kind: 'command', label: 'rizin',
+      hint: '反汇编与函数图', hintEn: 'Disassembly', value: 'D:/gone/rizin.exe',
+      set: true, status: 'missing', reason: '路径不存在', resolved: '',
+    },
+    {
+      env: 'REA_WABT_BIN_DIRECTORY', group: 'firmware', kind: 'dir', label: 'WABT bin 目录',
+      hint: 'wasm-validate 所在目录', hintEn: 'Folder holding wasm-validate', value: 'D:/tools/wabt.exe',
+      set: true, status: 'invalid', reason: '这里要填目录，但该路径是文件', resolved: '',
+    },
+    {
+      env: 'REA_GDB_COMMAND', group: 'disasm', kind: 'command', label: 'gdb',
+      hint: '原生调试会话', hintEn: 'Native debug sessions', value: '',
+      set: false, status: 'unset', reason: '', resolved: '',
+    },
+  ];
+  return {
+    rows,
+    groups: [
+      { id: 'disasm', label: '反汇编与调试', labelEn: 'Disassembly & debugging' },
+      { id: 'network', label: '网络与信号', labelEn: 'Network & signals' },
+      { id: 'firmware', label: '固件与系统', labelEn: 'Firmware & system' },
+    ],
+    counts: { total: rows.length, set: 3, ok: 1, missing: 1, invalid: 1, unset: 1, unknown: 0 },
+    ...overrides,
+  };
+}
+
+console.log('\n分区：工具位置');
+{
+  const render = (stateOverrides, hookOverrides = []) => {
+    const { component, runtime } = buildComponent();
+    // 每个 hook 覆盖单独成一批；数值输入的值在 props 里，另用 renderTree 取。
+    const patches = [[[HOOK.state, baseState(stateOverrides)]], [[HOOK.tab, 'paths']]];
+    for (const pair of hookOverrides) patches.push([pair]);
+    const tree = runtime.render(component, patches);
+    return textOf(tree).join(' ');
+  };
+  /** 同上，但返回树本身（输入框的值在 props.value 里，textOf 看不到）。 */
+  const renderTree = (stateOverrides, hookOverrides = []) => {
+    const { component, runtime } = buildComponent();
+    const patches = [[[HOOK.state, baseState(stateOverrides)]], [[HOOK.tab, 'paths']]];
+    for (const pair of hookOverrides) patches.push([pair]);
+    return runtime.render(component, patches);
+  };
+
+  const text = render({ toolchains: baseToolchains() });
+  check('工具位置页列出环境变量名', text.includes('REA_TSHARK_COMMAND'));
+  // 已保存的路径是 <input value>，不在文本节点里 → 按 props 找。
+  check('工具位置页把已保存的路径填进输入框', hasProp(renderTree({ toolchains: baseToolchains() }), 'value', 'D:/tools/tshark.exe'));
+  check('工具位置页按分组渲染', text.includes('反汇编与调试') && text.includes('网络与信号'));
+  check('「找不到」的行给出原因', text.includes('路径不存在'));
+  check('「类型不对」的行给出原因', text.includes('这里要填目录'));
+  check('标记出缺失与类型不对的条数', text.includes('找不到 1') && text.includes('类型不对 1'));
+  check('给出已设置计数', text.includes('3/4 已设置'));
+  check('有保存按钮', text.includes('保存改动'));
+  check('选择器默认不展开', !text.includes('选择位置 ·'));
+
+  // 没设的行也要显示（否则用户看不到还能填哪些）。
+  check('未设置的键也列出来', text.includes('REA_GDB_COMMAND') && text.includes('未设置'));
+
+  // 「只看已设置」把未设置的行筛掉。
+  const onlySet = render({ toolchains: baseToolchains() }, [[HOOK.pathsOnlySet, true]]);
+  check('「只看已设置」筛掉未设置的键', !onlySet.includes('REA_GDB_COMMAND'), onlySet.slice(0, 120));
+
+  // 筛选框按变量名过滤。
+  const filtered = render({ toolchains: baseToolchains() }, [[HOOK.pathsFilter, 'wabt']]);
+  check('筛选框按变量名过滤', filtered.includes('REA_WABT_BIN_DIRECTORY') && !filtered.includes('REA_TSHARK_COMMAND'));
+
+  // 选择器展开后是一层目录列表，不是一堆同级条目。
+  const browsing = render({ toolchains: baseToolchains() }, [
+    [HOOK.browseFor, { env: 'REA_GDB_COMMAND', kind: 'command', label: 'gdb' }],
+    [HOOK.browseState, {
+      loading: false, path: 'D:/tools', want: 'file', selected: null, parent: 'D:', truncated: false,
+      home: 'C:/Users/u', crumbs: [{ name: 'D:', path: 'D:' }, { name: 'tools', path: 'D:/tools' }],
+      entries: [{ name: 'bin', path: 'D:/tools/bin', kind: 'dir', hidden: false }, { name: 'gdb.exe', path: 'D:/tools/gdb.exe', kind: 'file', hidden: false }],
+    }],
+  ]);
+  check('选择器显示当前目录', browsing.includes('D:/tools'));
+  check('选择器列出目录与文件', browsing.includes('bin') && browsing.includes('gdb.exe'));
+  check('选择器有面包屑', browsing.includes('选择位置 · gdb'));
+
+  // 旧网关（没有 toolchains.mjs）→ 整个分页都不出现，也不出 undefined。
+  const legacyText = render({ toolchains: null });
+  check('旧网关不渲染工具位置页', !legacyText.includes('外部工具位置'));
+  check('旧网关不渲染工具位置标签', !legacyText.includes('工具位置'));
+
+  // 配置文件不可写时明说存不了。
+  check('不可写时警告', render({ toolchains: baseToolchains(), writable: false }).includes('配置文件不可写'));
+
+  // 有草稿时显示「待保存」，并且状态退回未知（宿主给的是上一次探测结果）。
+  const dirtyText = render({ toolchains: baseToolchains() }, [[HOOK.pathsDraft, { REA_GDB_COMMAND: 'D:/new/gdb.exe' }]]);
+  check('有草稿时显示待保存条数', dirtyText.includes('1 项待保存'));
+
+  // 英文词典下整页跟着换。
+  const english = (() => {
+    const localeStub = {
+      register: () => () => {},
+      subscribe: () => () => {},
+      getLocale: () => ({ active: 'en', locales: [], revision: 0 }),
+    };
+    const { component, runtime } = buildComponent({ locale: localeStub });
+    const tree = runtime.render(component, [[[HOOK.state, baseState({ toolchains: baseToolchains() })]], [[HOOK.tab, 'paths']]]);
+    return textOf(tree).join(' ');
+  })();
+  check('英文词典下工具位置页也翻译', english.includes('External tool locations') && english.includes('Save changes'));
 }
 
 // ── 9. 跟随宿主语言 ────────────────────────────────────────────────────────

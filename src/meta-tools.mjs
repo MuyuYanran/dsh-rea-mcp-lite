@@ -60,11 +60,11 @@ export const META_TOOLS = [
   {
     name: 'maintenance',
     description:
-      '网关体检与更新：本仓库/REA 有无新版、族清单里有哪些当前 REA 没有的工具、把 REA 新增的未归族工具归类、刷新成本快照。默认只读；action=classify/update-* 才改本机。',
+      '网关体检与更新：本仓库/REA 有无新版、族清单里有哪些当前 REA 没有的工具、把 REA 新增的未归族工具归类、刷新成本快照、列出外部工具位置。默认只读；action=classify/update-* 才改本机。',
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['report', 'classify', 'update-self', 'update-rea', 'snapshot'], description: '默认 report（只读）。' },
+        action: { type: 'string', enum: ['report', 'paths', 'classify', 'update-self', 'update-rea', 'snapshot'], description: '默认 report（只读）。paths = 列出外部工具位置（objdump/tshark/gdb… 在哪、有没有配、路径对不对）。' },
         apply: { type: 'boolean', description: 'update-* 是否真的执行（false = 只给计划）。' },
         manual: { type: 'object', description: 'classify 手工指定：{ 工具名: 族 id }。' },
       },

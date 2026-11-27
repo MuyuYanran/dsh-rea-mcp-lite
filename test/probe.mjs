@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { estimateTokens } from '../src/lite.mjs';
 import { META_TOOLS } from '../src/meta-tools.mjs';
+import { TOOLCHAIN_KEYS } from '../src/toolchains.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PROXY = path.join(HERE, '..', 'src', 'proxy.mjs');
@@ -156,6 +157,14 @@ try {
   const bundlesText = textOf(bundles.result);
   check('bundles 列出全部功能族', ['nav', 'native', 'js', 'web', 'android', 'managed', 'evidence'].every((b) => bundlesText.includes(b)));
   console.log('  ' + bundlesText.split('\n').slice(0, 3).join('\n  '));
+
+  // 5b. 外部工具位置（维护元工具的只读 action；模型靠它知道这台机器有没有装工具）
+  const paths = await client.request('tools/call', { name: 'maintenance', arguments: { action: 'paths' } });
+  const pathsText = textOf(paths.result);
+  check('maintenance action=paths 列出外部工具位置', /[✓·✗] REA_[A-Z_]+ = /.test(pathsText), pathsText.split('\n').slice(0, 3).join(' | '));
+  check('paths 给出已设置计数', /已设置 \d+\/\d+/.test(pathsText), pathsText.split('\n')[1] ?? '');
+  check('paths 覆盖全部目录键', TOOLCHAIN_KEYS.every((key) => pathsText.includes(key)), `${TOOLCHAIN_KEYS.length} 个键`);
+  check('paths 不把未设置的键说成正常', pathsText.includes('（未设置）'));
 
   // 6. 直接调用任意 REA 工具（未加载任何族）
   const direct = await client.request('tools/call', { name: 'call_tool', arguments: { tool: 'list_documents', arguments: {} } });

@@ -387,6 +387,66 @@ try {
   check('没有快照时给警告且成本为 0', empty.snapshot.present === false && empty.activeTokens === 0 && empty.warnings.length > 0);
   check('没有快照时不显示省下百分比', empty.savings === 0);
 
+  console.log('\n工具位置（外部程序目录）');
+
+  // 造一棵真实目录树来浏览：目录、文件、以及一个不存在的路径。
+  const browseRoot = path.join(tmpDir, 'toolchain-tree');
+  fs.mkdirSync(path.join(browseRoot, 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(browseRoot, 'bin', 'rizin.exe'), '');
+  fs.writeFileSync(path.join(browseRoot, 'notes.txt'), '');
+
+  const asDir = await call(handler, { url: `/rea-lite/toolchains?want=dir&path=${encodeURIComponent(browseRoot)}` });
+  check('浏览目录：只列目录，不列文件', asDir.status === 200 && asDir.payload.entries.every((entry) => entry.kind === 'dir'), JSON.stringify(asDir.payload.entries ?? asDir.payload.error));
+  check('浏览目录：给出面包屑与上级', Array.isArray(asDir.payload.crumbs) && asDir.payload.crumbs.length > 0 && typeof asDir.payload.parent === 'string');
+  check('浏览目录：目录排在文件前（这里没有文件）', asDir.payload.entries.length === 1 && asDir.payload.entries[0].name === 'bin');
+
+  const asFile = await call(handler, { url: `/rea-lite/toolchains?want=file&path=${encodeURIComponent(browseRoot)}` });
+  check('浏览文件：目录与文件都列出来', asFile.payload.entries.some((entry) => entry.kind === 'file') && asFile.payload.entries.some((entry) => entry.kind === 'dir'));
+  check('浏览文件：目录排在文件前', asFile.payload.entries[0].kind === 'dir', JSON.stringify(asFile.payload.entries));
+
+  const fromFile = await call(handler, { url: `/rea-lite/toolchains?want=file&path=${encodeURIComponent(path.join(browseRoot, 'notes.txt'))}` });
+  check('传文件路径时列它所在目录并标出该文件', fromFile.payload.path === browseRoot && fromFile.payload.selected === path.join(browseRoot, 'notes.txt'));
+
+  const missingDir = await call(handler, { url: `/rea-lite/toolchains?want=dir&path=${encodeURIComponent(path.join(browseRoot, 'nope'))}` });
+  check('浏览不存在的路径 → 400 且说明原因', missingDir.status === 400 && String(missingDir.payload.error).includes('不存在'), missingDir.payload.error);
+
+  // 状态里带上工具位置：真实网关有 toolchains.mjs，所以必须不是 null。
+  const stateWithPaths = await call(handler, { url: '/rea-lite/state' });
+  check('状态里带工具位置目录', stateWithPaths.payload.toolchains !== null);
+  check('工具位置目录覆盖全部 39 个键', stateWithPaths.payload.toolchains.rows.length === 39, String(stateWithPaths.payload.toolchains.rows.length));
+  check('工具位置按 7 个分组给出', stateWithPaths.payload.toolchains.groups.length === 7);
+
+  // 保存：写进 config.child.env，返回的 state 里能读到。
+  const saved = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_TSHARK_COMMAND: 'D:/tools/tshark.exe' } } });
+  check('保存工具位置 → 200 且 applied 里有该键', saved.status === 200 && saved.payload.applied.includes('REA_TSHARK_COMMAND'), JSON.stringify(saved.payload.applied ?? saved.payload.error));
+  const savedConfig = JSON.parse(fs.readFileSync(tempConfig, 'utf8'));
+  check('写进的是 config.child.env', savedConfig.child.env.REA_TSHARK_COMMAND === 'D:/tools/tshark.exe');
+  check('别的 child 字段没被写空', savedConfig.child.args !== undefined && savedConfig.child.command !== undefined);
+  check('状态里能读到刚保存的值', saved.payload.state.toolchains.rows.find((row) => row.env === 'REA_TSHARK_COMMAND').value === 'D:/tools/tshark.exe');
+
+  // 保存：空字符串 = 删键。
+  fs.writeFileSync(path.join(browseRoot, 'bin', 'capinfos.exe'), '');
+  const cleared = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_TSHARK_COMMAND: '' } } });
+  check('空字符串 = 清除该键', cleared.status === 200 && cleared.payload.applied.length === 0);
+  check('清除后 config 里真的没了', JSON.parse(fs.readFileSync(tempConfig, 'utf8')).child.env.REA_TSHARK_COMMAND === undefined);
+
+  // 目录外的键必须拒绝：否则回环面板就是任意环境注入入口。
+  const injected = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { NODE_OPTIONS: '--require evil' } } });
+  check('目录外的键被拒绝', injected.status === 400 && String(injected.payload.error).includes('不认识的键'), injected.payload.error);
+  check('被拒绝时没有写盘', JSON.parse(fs.readFileSync(tempConfig, 'utf8')).child.env.NODE_OPTIONS === undefined);
+
+  // 批量里有一条非法 → 整批不写（原子）。
+  const atomic = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_GDB_COMMAND: 'D:/g/gdb.exe', PATH: '/tmp' } } });
+  check('批量校验不通过时整批不写', atomic.status === 400 && JSON.parse(fs.readFileSync(tempConfig, 'utf8')).child.env.REA_GDB_COMMAND === undefined);
+
+  // URL 类型的键校验形状。
+  const badUrl = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_JEB_MCP_URL: 'ftp://x' } } });
+  check('URL 键拒绝非 http(s)', badUrl.status === 400 && String(badUrl.payload.error).includes('http'), badUrl.payload.error);
+
+  // 非对象 / 空对象。
+  const noEnv = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: [] } });
+  check('env 不是对象 → 400', noEnv.status === 400, noEnv.payload.error);
+
   console.log('\n停用判定（patch 覆写 / 实测优先）');
 
   // patch 的两种写法：块里直接写 serverName，或只写 id（真正带 serverName 的行在别层）。
