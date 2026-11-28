@@ -36,6 +36,48 @@ const CHARS_PER_TOKEN = 3.6;
  * 一次性塞进响应会让页面卡死。截断时前端明说「还有更多」，而不是假装列全了。
  */
 const BROWSE_LIMIT = 800;
+
+/**
+ * 一键检测要扫的目录：PATH 之外再补上各平台「程序一般装在哪」。
+ *
+ * 只 stat，不执行；目录不存在就是跳过（不报错 —— 检测的语义是「能找到什么」，
+ * 不是「这些目录必须都在」）。deep=true 时再补一层常见的子目录。
+ */
+function scanDirs(env) {
+  const seen = new Set();
+  const out = [];
+  const push = (dir) => {
+    if (typeof dir !== 'string' || dir.trim() === '') return;
+    const resolved = path.resolve(dir.trim());
+    const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(resolved);
+  };
+
+  for (const dir of String(env.PATH ?? env.Path ?? '').split(path.delimiter)) push(dir);
+
+  if (process.platform === 'win32') {
+    const bases = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA, env.APPDATA, env.ProgramData, env.USERPROFILE];
+    for (const base of bases) {
+      if (typeof base !== 'string' || base === '') continue;
+      push(base);
+      for (const sub of ['bin', 'tools', 'Programs', 'Programs\\Python', 'Microsoft\\WindowsApps']) push(path.join(base, sub));
+    }
+    // 常见的「绿色版」落点：工作盘根下的工具目录。
+    for (const drive of ['C:', 'D:', 'E:']) {
+      push(`${drive}\\tools`);
+      push(`${drive}\\Tools`);
+      push(`${drive}\\_tools`);
+      push(`${drive}\\_Tools`);
+    }
+  } else {
+    for (const dir of ['/usr/local/bin', '/usr/bin', '/bin', '/opt/homebrew/bin', '/usr/local/opt', '/snap/bin']) push(dir);
+  }
+  push(os.homedir());
+  return out;
+}
+
 const MCP_CLIENT_PACKAGE = '@deepseek-ai/dsh-mcp-client';
 /** MCP 桥给工具起的名字是 mcp__<serverName>__<工具名>。 */
 const SERVER_NAME = 'rea';
@@ -568,7 +610,12 @@ export function apply(ctx, config) {
       presetStore: typeof storeModule?.describePresetStore === 'function' ? storeModule.describePresetStore() : null,
       // 工具位置：只在网关带 toolchains.mjs 时给，面板据此决定显不显示这一页。
       toolchains: typeof toolchainModule?.listToolchains === 'function'
-        ? toolchainModule.listToolchains(config.child?.env, { probe: true, fs, path })
+        ? toolchainModule.listToolchains(config.child?.env, {
+          probe: true,
+          fs,
+          path,
+          custom: config.toolchainCustom,
+        })
         : null,
     });
   };
@@ -1025,6 +1072,88 @@ export function apply(ctx, config) {
   };
 
   /**
+   * 一键检测：把本机 PATH 与常见安装目录扫一遍，报告「哪里有什么」。
+   *
+   * 它**不改配置**。检测结果只是候选，用户看过再点「用这个」才写进 child.env。
+   * 这样做的理由有两个：
+   *   - 猜出来的路径不该悄悄生效（猜错时用户会以为是工具坏了）；
+   *   - 一次扫描同时告诉他「这个键在 Windows 上根本没用」，比只报「没找到」诚实。
+   *
+   * body: { dirs?: string[], deep?: boolean }
+   *   不传 dirs 时用 PATH + 各平台常见安装根目录。
+   */
+  const detectToolchains = async (body) => {
+    const root = resolveGatewayRoot(configuredRoot);
+    if (!isGatewayRoot(root)) throw new Error(`找不到 rea-mcp-lite 网关：${root}`);
+    const [{ loadConfig }, toolchainModule] = await Promise.all([
+      loadGatewayModule(root, 'src/config.mjs'),
+      loadOptionalGatewayModule(root, 'src/toolchains.mjs'),
+    ]);
+    if (toolchainModule === null || typeof toolchainModule.detectToolchains !== 'function') {
+      throw new Error('这个网关版本还没有一键检测（缺 src/toolchains.mjs 的 detectToolchains），请更新 rea-mcp-lite。');
+    }
+    const current = loadConfig();
+    const requested = Array.isArray(body?.dirs)
+      ? body.dirs.filter((dir) => typeof dir === 'string' && dir.trim() !== '').map((dir) => path.resolve(dir.trim()))
+      : [];
+    const dirs = requested.length > 0 ? requested : scanDirs(process.env);
+    const result = toolchainModule.detectToolchains({
+      searchDirs: dirs,
+      // 用户点名了目录 → 往下走三层（绿色版工具常是 `_Tools/工具-版本/bin/x.exe`）；
+      // 没点名就是「扫 PATH」，只看一层，否则一次点击要 stat 上万个目录。
+      deep: requested.length > 0,
+      depth: 3,
+      childEnv: current.child?.env,
+      extraCustom: current.toolchainCustom,
+      fs,
+      path,
+    });
+    return {
+      ok: true,
+      scanned: result.scanned,
+      searchDirs: result.searchDirs,
+      rows: result.rows,
+      // 只把「找到了但还没填」的挑出来，面板默认展示这批（其余的折叠）。
+      candidates: result.rows.filter((row) => row.found.length > 0 && row.gateReason === null),
+    };
+  };
+
+  /**
+   * 登记 / 撤销一个自定义工具位置。
+   *
+   * body: { action: 'add', env, kind, label?, hint? } | { action: 'remove', env }
+   *
+   * 为什么需要「登记」这一层：见 toolchains.mjs 的说明 —— 不登记就放行等于把
+   * 回环面板变成任意环境注入入口。登记是一次显式动作，写进 config.toolchainCustom，
+   * 撤销时连同 child.env 里的值一起删掉，不留「看不到但仍在生效」的键。
+   */
+  const editCustomToolchain = async (body) => {
+    const root = resolveGatewayRoot(configuredRoot);
+    if (!isGatewayRoot(root)) throw new Error(`找不到 rea-mcp-lite 网关：${root}`);
+    const [{ loadConfig, saveConfig, CONFIG_PATH }, toolchainModule] = await Promise.all([
+      loadGatewayModule(root, 'src/config.mjs'),
+      loadOptionalGatewayModule(root, 'src/toolchains.mjs'),
+    ]);
+    if (toolchainModule === null || typeof toolchainModule.addCustomToolchain !== 'function') {
+      throw new Error('这个网关版本还没有自定义工具位置（缺 src/toolchains.mjs），请更新 rea-mcp-lite。');
+    }
+    const action = typeof body?.action === 'string' ? body.action : 'add';
+    if (action !== 'add' && action !== 'remove') throw new Error('action 只能是 add 或 remove');
+    const env = typeof body?.env === 'string' ? body.env.trim() : '';
+    if (env === '') throw new Error('env 不能为空');
+    const configPath = CONFIG_PATH ?? path.join(root, 'config.json');
+    if (!probeWritable(configPath)) throw new Error(`配置文件不可写：${configPath}`);
+    const current = loadConfig();
+    const result = action === 'add'
+      ? toolchainModule.addCustomToolchain(current, env, { kind: body?.kind, label: body?.label, hint: body?.hint })
+      : toolchainModule.removeCustomToolchain(current, env);
+    saveConfig(result.config);
+    const state = await buildState();
+    // custom 是 { 键: 规格 } 映射，面板只要键名列表（与 state.toolchains.custom 同形状）。
+    return { ok: true, saved: true, action, env, custom: Object.keys(result.custom ?? {}), state };
+  };
+
+  /**
    * 目录/文件浏览：面板上的「选择…」用它逐层点，而不是让用户手打绝对路径。
    *
    * 为什么自己实现而不复用 ctx.directoryPicker：那个 seam 只列**目录**（见
@@ -1144,6 +1273,14 @@ export function apply(ctx, config) {
       }
       if (route === '/toolchains' && req.method === 'POST') {
         sendJson(res, 200, await saveToolchains(await readJsonBody(req)));
+        return;
+      }
+      if (route === '/toolchains/detect' && req.method === 'POST') {
+        sendJson(res, 200, await detectToolchains(await readJsonBody(req)));
+        return;
+      }
+      if (route === '/toolchains/custom' && req.method === 'POST') {
+        sendJson(res, 200, await editCustomToolchain(await readJsonBody(req)));
         return;
       }
       sendJson(res, 404, { error: `未知接口：${route}` });

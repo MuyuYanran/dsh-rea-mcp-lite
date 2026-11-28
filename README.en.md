@@ -650,9 +650,9 @@ machine environment variable too, so the settings page and the gateway read and 
 
 ```bash
 node test/probe.mjs         # 32 integration tests: handshake / meta-tools / search / forwarding / hot load / hot unload / everything / custom bundles / presets / tool locations
-node test/plugin.test.mjs   # 121 plugin checks: a fake Cordis context drives the panel API (including the location browse, save and refusal paths)
+node test/plugin.test.mjs   # 142 plugin checks: a fake Cordis context drives the panel API (including the location browse, save and refusal paths)
 node test/maintenance.test.mjs # 198 checks: classification scoring / extras merge / tool coverage / version comparison / git fast-forward on a temporary real repo / presets / the standalone preset store / the DSH kernel compatibility declaration / new panel routes
-node test/panel-render.test.mjs # 88 checks: re-renders the whole settings page on a minimal React runtime (every "Tool locations", "Updates & health", "Presets" and "host locale" branch)
+node test/panel-render.test.mjs # 105 checks: re-renders the whole settings page on a minimal React runtime (every "Tool locations", "Updates & health", "Presets" and "host locale" branch)
 node test/panel-http.test.mjs # 15 checks: a real node:http server and real fetch against the panel routes (CJK and spaced paths, broken JSON, out-of-catalog keys)
 node test/reload-child.mjs  # 6 child hot-restart checks: change child.env → restart REA → re-handshake → refetch tools → notify client
 node test/check-config.mjs  # starts REA with the real config.json and confirms every tool is reachable
@@ -679,23 +679,42 @@ landing in the same place (`child.env`):
 ```bash
 node src/cli.mjs toolchains list                       # list all 39 locations by group, with probe results
 node src/cli.mjs toolchains list --no-probe            # report set/unset only, without touching the filesystem
+node src/cli.mjs toolchains detect                     # one-click scan near PATH; reports only, never writes
+node src/cli.mjs toolchains detect D:/_Tools           # named root: walks three levels down (tool/version/bin)
 node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe
 node src/cli.mjs toolchains set REA_GDB_COMMAND=gdb    # bare command name: resolved against PATH using PATHEXT
 node src/cli.mjs toolchains clear REA_TSHARK_COMMAND
+node src/cli.mjs toolchains add REA_MY_TOOL --kind=file --label="my tool"   # register first
+node src/cli.mjs toolchains remove REA_MY_TOOL                              # unregister (drops the value too)
 ```
 
-Seven groups, 39 keys: disassembly & debugging (objdump / rizin / gdb / pwndbg / Cutter), decompilers &
-IDEs (Ghidra / IDA / JEB / kuna / Hopper), managed code & mobile (ILSpy / jadx / apktool / binwalk /
-adb), network & signals (tshark / capinfos / sigrok-cli / mitmdump), firmware & system (dconf / xprop /
-unblob / WABT / wakaru / swiftc), sandboxed execution & build (agentenv / docker / pwntools / five
-prlimit wrappers), browser (Chromium).
+Seven built-in groups, 39 keys: disassembly & debugging (objdump / rizin / gdb / pwndbg / Cutter),
+decompilers & IDEs (Ghidra / IDA / JEB / kuna / Hopper), managed code & mobile (ILSpy / jadx / apktool /
+binwalk / adb), network & signals (tshark / capinfos / sigrok-cli / mitmdump), firmware & system (dconf /
+xprop / unblob / WABT / wakaru / swiftc), sandboxed execution & build (agentenv / docker / pwntools / five
+prlimit wrappers), browser (Chromium). The eighth group, "Custom", starts empty and holds the keys you
+register yourself.
 
-Four design constraints:
+Six design constraints:
 
 - **Only the keys in the catalog are accepted.** A variable outside `src/toolchains.mjs` is refused —
   otherwise this loopback panel would be an arbitrary environment-injection entry point.
+- **Anything outside the catalog needs "register first, then fill in".** A `REA_*` key the built-in
+  catalog does not cover (added by a newer REA, or belonging to another REA branch) has to be registered
+  with `toolchains add` / the panel's "Register" button, which writes it to `config.toolchainCustom`;
+  only then can it hold a value. That keeps the allow-list an auditable, revocable document instead of
+  "any key starting with `REA_` goes". Unregistering also **deletes the value that was stored**, so
+  nothing keeps running while invisible in the panel. Key names must look like `REA_SOMETHING`, and
+  REA-internal variables such as `REA_TOKEN` / `REA_SOCKET` / `REA_LOG_LEVEL` are refused — they are not
+  "where a tool lives".
 - **Probing never executes the program.** `stat` plus a `PATH` lookup is enough to answer "is this path
   right"; actually running it would turn the panel into a command executor.
+- **The one-click scan only reports; it never writes.** A guessed path should not silently take effect
+  (a wrong guess makes users think the tool is broken). The flow is: `toolchains detect` → spot the right
+  candidate → click "Use this" in the panel (or `toolchains set`) → save. The scan also filters
+  same-named files: `command`-typed keys accept only executable suffixes
+  (`.exe/.cmd/.bat/.com/.ps1`), so a text file such as `cutter\share\magic\python` is not mistaken for
+  `REA_PWNTOOLS_PYTHON`.
 - **Nothing is validated for existence when saving.** You can fill a path in now and install the tool
   later; a probe result is a hint, not a veto. URL-typed keys do have their scheme checked (http/https
   only).
@@ -710,6 +729,12 @@ Four design constraints:
   (`REA_GHIDRA_PROJECT_PATH`), POSIX-only directories (`REA_GHIDRA_CHECKPOINT_DIR`), loopback + `/mcp`
   JEB endpoints, and **cross-key exclusion** (the checkpoint directory cannot be combined with an
   existing project or the NativeAOT jar). Any violation rejects the whole batch and says why.
+
+**Platform gates are stated up front too.** Seventeen keys are hard-gated on `platform === "linux"` in
+REA's source (pwndbg, binwalk, unblob, wakaru, kuna, mitmdump, pwntools, the five prlimit wrappers,
+dconf, xprop…), so on Windows they never activate no matter how correct the path is. The panel labels
+those rows "not applicable on this platform", `toolchains list` shows them as `–`, and the scan folds
+them away with a separate count — so nobody reads "filled in but inactive" as "I typed it wrong".
 
 **REA has no "scan every external tool" capability**: availability is decided per bundle at runtime, and
 a failure surfaces as `capability_unavailable`. So "what is missing on this machine" can only be

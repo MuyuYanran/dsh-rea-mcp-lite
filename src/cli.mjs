@@ -11,7 +11,7 @@ import { presetStorePath, describePresetStore } from './preset-store.mjs';
 import { buildSnapshot, writeSnapshot, readSnapshot, SNAPSHOT_PATH, tokensOfChars } from './snapshot.mjs';
 import { normalizePresetName, capturePreset, listPresets, applyPreset, presetReport, presetCost, removePreset, presetIsCurrent } from './presets.mjs';
 import { probeTools } from './probe-client.mjs';
-import { listToolchains, setToolchains } from './toolchains.mjs';
+import { addCustomToolchain, detectToolchains, listToolchains, removeCustomToolchain, setToolchains } from './toolchains.mjs';
 import { classifyTools, buildClassifierPrompt } from './classify.mjs';
 import {
   checkSelfUpdate,
@@ -480,11 +480,14 @@ else if (command === 'update-self') {
   saveConfig({ ...config, activeBundles: [...new Set(rest)] });
   console.log(`已设为加载：${[...new Set(rest)].join(', ') || '（无）'}。DSH 在运行时将自动热更新。`);
 } else if (command === 'toolchains' || command === 'paths') {
-  // 外部工具位置：node src/cli.mjs toolchains [list|set KEY=值 …|clear KEY …]
+  // 外部工具位置：node src/cli.mjs toolchains [list|set|clear|detect|add|remove] …
   const sub = rest[0] ?? 'list';
   const config = loadConfig();
   if (sub === 'list') {
-    const report = listToolchains(config.child.env, { probe: !rest.includes('--no-probe') });
+    const report = listToolchains(config.child.env, {
+      probe: !rest.includes('--no-probe'),
+      custom: config.toolchainCustom,
+    });
     let group = '';
     for (const row of report.rows) {
       if (row.group !== group) {
@@ -492,12 +495,65 @@ else if (command === 'update-self') {
         const def = report.groups.find((entry) => entry.id === group);
         console.log(`\n${def ? def.label : group}`);
       }
-      const mark = row.status === 'ok' ? '✓' : row.status === 'unset' ? '·' : '✗';
+      // – = 本平台不适用（填了也不生效）；? = --no-probe 下只看设没设，不代表路径有问题。
+      const mark = row.status === 'ok' ? '✓'
+        : row.status === 'unset' ? '·'
+        : row.status === 'gated' ? '–'
+        : row.status === 'unknown' ? '?'
+        : '✗';
       console.log(`  ${mark} ${row.env.padEnd(32)} ${row.value || '（未设置）'}`);
       if (row.reason && row.status !== 'unset') console.log(`      ${row.reason}`);
     }
-    console.log(`\n已设置 ${report.counts.set}/${report.counts.total}；正常 ${report.counts.ok}，缺失 ${report.counts.missing}，类型不对 ${report.counts.invalid}。`);
+    const skipped = report.counts.unknown > 0 ? `（另有 ${report.counts.unknown} 个已设置但未探测，加 --no-probe 去掉的正是这一步）` : '';
+    console.log(`\n已设置 ${report.counts.set}/${report.counts.total}；正常 ${report.counts.ok}，缺失 ${report.counts.missing}，类型不对 ${report.counts.invalid}，本平台不适用 ${report.counts.gated}。${skipped}`);
     console.log('设置：node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe  清除：toolchains clear REA_TSHARK_COMMAND');
+    console.log('检测：node src/cli.mjs toolchains detect      自定义：toolchains add REA_X --kind=file --label=…');
+  } else if (sub === 'detect') {
+    // 只报告，不写盘：猜出来的路径不该悄悄生效。
+    const dirs = rest.slice(1).filter((item) => !item.startsWith('--'));
+    const report = detectToolchains({
+      searchDirs: dirs.length > 0 ? dirs : undefined,
+      // 用户显式给了目录 = 想看那几个目录里有什么，往下多走三层；没给就只看 PATH。
+      deep: dirs.length > 0,
+      depth: 3,
+      childEnv: config.child.env,
+      extraCustom: config.toolchainCustom,
+    });
+    const hits = report.rows.filter((row) => row.found.length > 0);
+    console.log(`扫描了 ${report.scanned} 个目录，${hits.length} 个键找到了候选。\n`);
+    for (const row of hits) {
+      const same = row.found.includes(row.current);
+      console.log(`  ${row.env.padEnd(32)} ${same ? '（已填）' : ''}`);
+      for (const candidate of row.found) console.log(`      ${candidate}`);
+      if (row.gateReason) console.log(`      ⚠ ${row.gateReason}`);
+    }
+    const gated = hits.filter((row) => row.gateReason !== null);
+    if (gated.length > 0) console.log(`\n其中 ${gated.length} 个在当前平台不生效（见上面的 ⚠），填了也没用。`);
+    console.log('\n填法：node src/cli.mjs toolchains set KEY=值 …（检测不会自动写）。');
+  } else if (sub === 'add' || sub === 'remove') {
+    const env = rest[1];
+    if (!env) {
+      console.error(`用法：toolchains ${sub} REA_SOMETHING [--kind=file|dir|command|url] [--label=…]`);
+      process.exit(1);
+    }
+    const option = (name) => {
+      const hit = rest.find((item) => item.startsWith(`--${name}=`));
+      return hit ? hit.slice(name.length + 3) : undefined;
+    };
+    const result = (() => {
+      try {
+        return sub === 'add'
+          ? addCustomToolchain(config, env, { kind: option('kind') ?? 'file', label: option('label'), hint: option('hint') })
+          : removeCustomToolchain(config, env);
+      } catch (error) {
+        console.error(`没有保存：${error?.message ?? error}`);
+        process.exit(1);
+      }
+    })();
+    saveConfig(result.config);
+    console.log(sub === 'add'
+      ? `已登记自定义项：${env}。现在可以用 toolchains set ${env}=… 填值。`
+      : `已撤销自定义项：${env}（连带删掉了 child.env 里的值）。`);
   } else if (sub === 'set' || sub === 'clear') {
     const patch = {};
     for (const item of rest.slice(1)) {
@@ -526,7 +582,7 @@ else if (command === 'update-self') {
     console.log(`已保存：${changed.join('、') || '（没有变化）'}。`);
     console.log('代理会监听 config.json 并重启 REA 子进程，约 1~2 秒生效。');
   } else {
-    console.error('用法：node src/cli.mjs toolchains list [--no-probe] | set KEY=值 … | clear KEY …');
+    console.error('用法：node src/cli.mjs toolchains list [--no-probe] | detect [目录…] | set KEY=值 … | clear KEY … | add KEY --kind=… | remove KEY');
     process.exit(1);
   }
 } else if (command === 'preset' || command === 'presets') runPreset();
@@ -565,7 +621,7 @@ else if (command === 'bundles' || command === 'custom') {
   console.error(
     '用法：node src/cli.mjs status | list | use <族名…> | all | none | snapshot\n' +
       '      preset [list|show|save|use|remove] <名>        把勾选与裁剪档存成命名预设、一键切回\n' +
-      '      toolchains [list|set|clear]                  外部工具位置（REA_* 路径变量）\n' +
+      '      toolchains [list|detect|set|clear|add|remove]  外部工具位置（REA_* 路径变量）\n' +
       '      custom [list|add|remove]                     自定义功能族\n' +
       '      classify [--apply] [--set tool=bundle,…]   把 REA 新版新增工具归族\n' +
       '      check | doctor                            更新与工具覆盖体检\n' +

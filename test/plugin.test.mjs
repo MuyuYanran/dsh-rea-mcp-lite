@@ -414,7 +414,7 @@ try {
   const stateWithPaths = await call(handler, { url: '/rea-lite/state' });
   check('状态里带工具位置目录', stateWithPaths.payload.toolchains !== null);
   check('工具位置目录覆盖全部 39 个键', stateWithPaths.payload.toolchains.rows.length === 39, String(stateWithPaths.payload.toolchains.rows.length));
-  check('工具位置按 7 个分组给出', stateWithPaths.payload.toolchains.groups.length === 7);
+  check('工具位置按 8 个分组给出（含自定义组）', stateWithPaths.payload.toolchains.groups.length === 8, String(stateWithPaths.payload.toolchains.groups.length));
 
   // 保存：写进 config.child.env，返回的 state 里能读到。
   const saved = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_TSHARK_COMMAND: 'D:/tools/tshark.exe' } } });
@@ -490,8 +490,72 @@ try {
   const conflictRow = conflictState.toolchains?.rows.find((row) => row.env === 'REA_GHIDRA_CHECKPOINT_DIR');
   check('互斥冲突在状态里标成 invalid 并给原因', conflictRow?.status === 'invalid' && String(conflictRow.reason).includes('不能与'), JSON.stringify(conflictRow));
 
-  console.log('\n停用判定（patch 覆写 / 实测优先）');
+  // --no-probe：只看设没设。已设置的行必须报 unknown（「没探测」），不能伪装成 ok 或 missing ——
+  // CLI 拿 unknown 打 `?` 并单独计数，否则用户会以为 15 个键全是红的。
+  const noProbe = listToolchains({ REA_TSHARK_COMMAND: 'D:/x/tshark.exe', REA_GDB_COMMAND: 'gdb' }, { probe: false });
+  const noProbeSet = noProbe.rows.filter((row) => row.set);
+  check('--no-probe：已设置的行报 unknown 而不是 ok/missing', noProbeSet.length === 2 && noProbeSet.every((row) => row.status === 'unknown'), JSON.stringify(noProbeSet.map((row) => [row.env, row.status])));
+  check('--no-probe：未设置的行仍是 unset，且总数对齐', noProbe.counts.unset === noProbe.counts.total - 2 && noProbe.counts.unknown === 2, JSON.stringify(noProbe.counts));
 
+  // ── 一键检测 ──
+  // 造一棵像真的目录树：`_Tools/工具-版本/bin/x.exe` 这种套一层的布局，
+  // 正是「只扫一层」找不到、必须往下走两三层才找得到的形态。
+  const toolRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-rea-detect-'));
+  fs.mkdirSync(path.join(toolRoot, 'wireshark-4.7.4', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(toolRoot, 'wireshark-4.7.4', 'bin', 'tshark.exe'), '');
+  fs.mkdirSync(path.join(toolRoot, 'wabt-1.0.42', 'bin'), { recursive: true });
+  fs.writeFileSync(path.join(toolRoot, 'wabt-1.0.42', 'bin', 'wasm2wat.exe'), '');
+  // 同名但不可执行的脚本：不许被当成「可执行命令」填进去。
+  fs.mkdirSync(path.join(toolRoot, 'magic'), { recursive: true });
+  fs.writeFileSync(path.join(toolRoot, 'magic', 'python'), 'library file, not an executable');
+
+  const detected = await call(handler, { method: 'POST', url: '/rea-lite/toolchains/detect', body: { dirs: [toolRoot] } });
+  check('一键检测 → 200', detected.status === 200, detected.payload.error);
+  const detectTshark = (detected.payload.rows ?? []).find((row) => row.env === 'REA_TSHARK_COMMAND');
+  check('检测能钻进「工具目录/版本/bin」两级', (detectTshark?.found ?? []).some((hit) => /tshark\.exe$/i.test(hit)), JSON.stringify(detectTshark));
+  const detectWabt = (detected.payload.rows ?? []).find((row) => row.env === 'REA_WABT_BIN_DIRECTORY');
+  check('目录型的键靠标记文件认出来', (detectWabt?.found ?? []).some((hit) => hit.includes('wabt-1.0.42')), JSON.stringify(detectWabt));
+  const detectPython = (detected.payload.rows ?? []).find((row) => row.env === 'REA_PWNTOOLS_PYTHON');
+  check('同名但非可执行的文件不算候选', !(detectPython?.found ?? []).some((hit) => hit.endsWith('magic\\python') || hit.endsWith('magic/python')), JSON.stringify(detectPython));
+  check('检测不会写盘', JSON.parse(fs.readFileSync(tempConfig, 'utf8')).child.env.REA_TSHARK_COMMAND === undefined);
+  check('检测结果给出扫了多少目录', detected.payload.scanned > 0);
+  check('候选列表只含当前平台可用的键', (detected.payload.candidates ?? []).every((row) => row.gateReason === null));
+
+  // ── 自定义工具位置：先登记，再填值 ──
+  // 不登记就填 = 任意环境注入，必须拒。
+  const unregistered = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_MY_TOOL_COMMAND: 'D:/x/y.exe' } } });
+  check('没登记的自定义键不能直接填值', unregistered.status === 400 && String(unregistered.payload.error).includes('不认识的键'), unregistered.payload.error);
+
+  const badKey = await call(handler, { method: 'POST', url: '/rea-lite/toolchains/custom', body: { action: 'add', env: 'PATH' } });
+  check('自定义登记也拒绝 REA_* 之外的键名', badKey.status === 400, badKey.payload.error);
+
+  const reserved = await call(handler, { method: 'POST', url: '/rea-lite/toolchains/custom', body: { action: 'add', env: 'REA_TOKEN' } });
+  check('REA 的内部变量不能登记成工具位置', reserved.status === 400 && String(reserved.payload.error).includes('内部变量'), reserved.payload.error);
+
+  const dup = await call(handler, { method: 'POST', url: '/rea-lite/toolchains/custom', body: { action: 'add', env: 'REA_TSHARK_COMMAND' } });
+  check('内置目录里的键不用重复登记', dup.status === 400 && String(dup.payload.error).includes('内置'), dup.payload.error);
+
+  const added = await call(handler, { method: 'POST', url: '/rea-lite/toolchains/custom', body: { action: 'add', env: 'REA_MY_TOOL_COMMAND', kind: 'file', label: '我的工具' } });
+  check('登记自定义项 → 200', added.status === 200 && added.payload.custom.includes('REA_MY_TOOL_COMMAND'), JSON.stringify(added.payload.custom ?? added.payload.error));
+  check('登记写进 config.toolchainCustom 而不是 child.env', JSON.parse(fs.readFileSync(tempConfig, 'utf8')).toolchainCustom.REA_MY_TOOL_COMMAND?.kind === 'file');
+  check('登记后状态里多出这一行', added.payload.state.toolchains.rows.some((row) => row.env === 'REA_MY_TOOL_COMMAND'));
+
+  // 登记之后才允许填值。
+  const filled = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_MY_TOOL_COMMAND: 'D:/x/y.exe' } } });
+  check('登记后可以给它填值', filled.status === 200 && filled.payload.applied.includes('REA_MY_TOOL_COMMAND'), filled.payload.error);
+
+  // 撤销登记要连带删值，不能留「页面上看不到却仍在生效」的键。
+  const removed = await call(handler, { method: 'POST', url: '/rea-lite/toolchains/custom', body: { action: 'remove', env: 'REA_MY_TOOL_COMMAND' } });
+  check('撤销登记 → 200', removed.status === 200 && !removed.payload.custom.includes('REA_MY_TOOL_COMMAND'));
+  const afterRemove = JSON.parse(fs.readFileSync(tempConfig, 'utf8'));
+  check('撤销登记连带删掉已填的值', afterRemove.child.env.REA_MY_TOOL_COMMAND === undefined);
+  check('撤销登记也从 toolchainCustom 里删掉', afterRemove.toolchainCustom.REA_MY_TOOL_COMMAND === undefined);
+
+  const badAction = await call(handler, { method: 'POST', url: '/rea-lite/toolchains/custom', body: { action: 'nope', env: 'REA_MY_TOOL' } });
+  check('未知 action → 400', badAction.status === 400, badAction.payload.error);
+  fs.rmSync(toolRoot, { recursive: true, force: true });
+
+  console.log('\n停用判定（patch 覆写 / 实测优先）');
   // patch 的两种写法：块里直接写 serverName，或只写 id（真正带 serverName 的行在别层）。
   const scan = scanPatch(
     [

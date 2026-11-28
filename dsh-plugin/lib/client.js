@@ -143,6 +143,25 @@ window.__ModuleLoader__.load({
         pathsKindDir: '目录',
         pathsKindUrl: 'URL',
         pathsDirty: '{n} 项待保存',
+        // 一键检测与自定义项
+        pathsDetect: '一键检测',
+        pathsDetecting: '检测中…',
+        pathsDetectHint: '扫本机常见安装位置，找每个键可能对应的程序。检测只报告，不写盘——看到对的那条再点「用这个」。',
+        pathsDetectDone: '检测完成：{n} 个键有可用的候选。',
+        pathsDetectScanned: '扫描了 {n} 个目录',
+        pathsDetectEmpty: '没找到候选。可以指定目录再扫一次，或者手动填。',
+        pathsDetectGated: '另有 {n} 个候选在当前平台不生效（REA 只在 Linux/macOS 上启用），已折叠。',
+        pathsDetectPicked: '已填进输入框，记得点「保存改动」才生效。',
+        pathsUseThis: '用这个',
+        pathsInUse: '当前使用',
+        pathsGated: '本平台不适用',
+        pathsCustomTitle: '自定义工具位置',
+        pathsCustomHint: '内置目录之外的 REA_* 键要先在这里登记（白名单的扩展），登记后才能填值。撤销登记会连带删掉已填的值。',
+        pathsCustomLabelPlaceholder: '说明（可空）',
+        pathsCustomAdd: '登记',
+        pathsCustomRemove: '撤销',
+        pathsCustomAdded: '已登记 {key}，现在可以填值了。',
+        pathsCustomRemoved: '已撤销 {key}（连带删掉了它的值）。',
         segAll: '全部',
         segBuiltin: '内置',
         segCustom: '自定义',
@@ -359,6 +378,25 @@ window.__ModuleLoader__.load({
         pathsKindDir: 'Folder',
         pathsKindUrl: 'URL',
         pathsDirty: '{n} unsaved',
+        // One-click detection and custom entries
+        pathsDetect: 'Detect',
+        pathsDetecting: 'Detecting…',
+        pathsDetectHint: 'Scans the usual install locations for each key. Detection only reports — nothing is written until you press "Use this" and then save.',
+        pathsDetectDone: 'Detection finished: {n} keys have a usable candidate.',
+        pathsDetectScanned: 'Scanned {n} folders',
+        pathsDetectEmpty: 'Nothing found. Try scanning a specific folder, or fill it in by hand.',
+        pathsDetectGated: '{n} more candidates do not apply on this platform (REA only enables them on Linux/macOS) and are hidden.',
+        pathsDetectPicked: 'Filled into the input; press "Save changes" to apply.',
+        pathsUseThis: 'Use this',
+        pathsInUse: 'In use',
+        pathsGated: 'Not on this platform',
+        pathsCustomTitle: 'Custom tool locations',
+        pathsCustomHint: 'A REA_* key outside the built-in catalogue must be registered here first (this is the allow-list extension). Unregistering also deletes the stored value.',
+        pathsCustomLabelPlaceholder: 'Description (optional)',
+        pathsCustomAdd: 'Register',
+        pathsCustomRemove: 'Unregister',
+        pathsCustomAdded: 'Registered {key}; you can fill in a value now.',
+        pathsCustomRemoved: 'Unregistered {key} (its value was deleted too).',
         segAll: 'All',
         segBuiltin: 'Built-in',
         segCustom: 'Custom',
@@ -644,6 +682,21 @@ window.__ModuleLoader__.load({
       '.realp-browserow-on{background:var(--dsw-alias-bg-layer-2);outline:1px solid var(--dsw-alias-brand-primary)}',
       '.realp-browserow-icon{width:12px;flex:0 0 auto;color:var(--dsw-alias-label-secondary)}',
       '.realp-drop-hint{font-size:11px;color:var(--dsw-alias-label-secondary)}',
+      // 一键检测与自定义项
+      '.realp-detect{margin:10px 0 14px;padding:10px 12px;border:1px solid var(--dsw-alias-border-default);border-radius:10px;background:var(--dsw-alias-bg-layer-1)}',
+      '.realp-detect-head{font-size:12px;font-weight:600;margin-bottom:6px}',
+      '.realp-detect-list{display:flex;flex-direction:column;gap:8px;max-height:320px;overflow:auto}',
+      '.realp-detect-row{display:flex;gap:10px;align-items:flex-start;font-size:12px}',
+      '.realp-detect-row code{flex:0 0 auto;font-family:var(--dsw-alias-font-mono,ui-monospace,monospace);font-size:11px;opacity:.85}',
+      '.realp-detect-cand{display:flex;align-items:center;gap:8px;padding:3px 0}',
+      '.realp-detect-cand span{word-break:break-all;font-family:var(--dsw-alias-font-mono,ui-monospace,monospace);font-size:11px}',
+      '.realp-custom{display:flex;flex-direction:column;gap:6px}',
+      '.realp-custom-form{display:flex;flex-wrap:wrap;gap:6px;align-items:center}',
+      '.realp-custom-form .realp-input{flex:1 1 180px;min-width:140px}',
+      '.realp-custom-kind{flex:0 0 130px}',
+      '.realp-custom-list{display:flex;flex-direction:column;gap:4px}',
+      '.realp-custom-row{display:flex;align-items:center;gap:8px;font-size:12px}',
+      '.realp-custom-row code{font-family:var(--dsw-alias-font-mono,ui-monospace,monospace);font-size:11px}',
     ].join('');
 
     /**
@@ -905,6 +958,12 @@ window.__ModuleLoader__.load({
       var [browseState, setBrowseState] = useState(null);
       var [pathsBusy, setPathsBusy] = useState(false);
       var [pathsError, setPathsError] = useState('');
+      // ── 一键检测与自定义项（同样追加在末尾，见 test/panel-render 的槽位表） ──
+      var [detectBusy, setDetectBusy] = useState(false);
+      // null = 还没检测过；{ scanned, rows } = 上一次结果。检测只报告，不写盘。
+      var [detectResult, setDetectResult] = useState(null);
+      // 登记新自定义项的草稿：{ env, kind, label }
+      var [customDraft, setCustomDraft] = useState({ env: '', kind: 'file', label: '' });
       // 选择器里「只看某个扩展名」不单独做 state：目录优先、文件名筛选靠输入框已经够。
       var pollRef = useRef(null);
 
@@ -1195,6 +1254,55 @@ window.__ModuleLoader__.load({
         closeBrowse();
       }
 
+      // ── 一键检测：只报告，不写盘 ──────────────────────────────────────────
+
+      /**
+       * 扫一批目录，找每个键可能对应的程序。
+       *
+       * dirs 省略 = 扫 PATH 附近（宿主会补上几个常见安装根）；给了 dirs = 往下走三层，
+       * 因为绿色版工具常是 `_Tools/工具-版本/bin/x.exe`。
+       */
+      function runDetect(dirs) {
+        setDetectBusy(true);
+        setPathsError('');
+        api('toolchains/detect', dirs && dirs.length > 0 ? { dirs: dirs } : {})
+          .then(function (next) {
+            setDetectResult({ scanned: next.scanned, rows: next.rows || [] });
+            setNote(t('pathsDetectDone', { n: next.candidates ? next.candidates.length : 0 }));
+          })
+          .catch(function (failure) {
+            setPathsError(String(failure.message || failure));
+          })
+          .then(function () {
+            setDetectBusy(false);
+          });
+      }
+
+      /** 把检测到的一条候选填进草稿（用户还得点保存才生效）。 */
+      function useDetected(env, value) {
+        setPathDraft(env, value);
+        setNote(t('pathsDetectPicked'));
+      }
+
+      // ── 自定义项：先登记，再填值 ──────────────────────────────────────────
+
+      function submitCustom(action, env) {
+        setPathsError('');
+        setPathsBusy(true);
+        api('toolchains/custom', { action: action, env: env, kind: customDraft.kind, label: customDraft.label })
+          .then(function (next) {
+            setState(next.state);
+            if (action === 'add') setCustomDraft({ env: '', kind: 'file', label: '' });
+            setNote(action === 'add' ? t('pathsCustomAdded', { key: env }) : t('pathsCustomRemoved', { key: env }));
+          })
+          .catch(function (failure) {
+            setPathsError(String(failure.message || failure));
+          })
+          .then(function () {
+            setPathsBusy(false);
+          });
+      }
+
       // ── 预设（保存/读取/删除当前这套视角） ────────────────────────────────
 
       function savePreset() {
@@ -1464,6 +1572,12 @@ window.__ModuleLoader__.load({
         var members = visiblePaths.filter(function (row) { return row.group === groupId; });
         if (members.length > 0) pathGroups.push({ def: groupOrder[groupIndex], rows: members });
       }
+      // 检测结果按「有候选」过滤：一个 39 行的表里大部分是空手而归，全列出来读不动。
+      var detectRows = ((detectResult && detectResult.rows) || []).filter(function (row) {
+        return row.found && row.found.length > 0;
+      });
+      var detectUsable = detectRows.filter(function (row) { return row.gateReason === null; });
+      var customKeys = (toolchains && toolchains.custom) || [];
       var usedPct = state.totalTokens > 0 ? (state.activeTokens / state.totalTokens) * 100 : 0;
 
       var TABS = [
@@ -2195,6 +2309,122 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'realp-pill' }, t('pathsCount', { set: toolchains.counts.set, total: toolchains.counts.total })),
                 toolchains.counts.missing > 0 ? h('span', { className: 'realp-tag realp-tag-warn' }, t('pathsMissing') + ' ' + toolchains.counts.missing) : null,
                 toolchains.counts.invalid > 0 ? h('span', { className: 'realp-tag realp-tag-warn' }, t('pathsInvalid') + ' ' + toolchains.counts.invalid) : null,
+                toolchains.counts.gated > 0 ? h('span', { className: 'realp-tag realp-tag-off' }, t('pathsGated') + ' ' + toolchains.counts.gated) : null,
+                h(
+                  'button',
+                  { className: 'realp-btn', onClick: function () { runDetect(null); }, disabled: detectBusy || busy },
+                  detectBusy ? t('pathsDetecting') : t('pathsDetect'),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'realp-detect' },
+                h('p', { className: 'realp-section-hint' }, t('pathsDetectHint')),
+
+                // 检测结果：每条给「用这个」，点了只填草稿，保存才生效。
+                detectResult === null
+                  ? null
+                  : h(
+                      'div',
+                      { className: 'realp-detect-body' },
+                      h('div', { className: 'realp-detect-head' }, t('pathsDetectScanned', { n: detectResult.scanned })),
+                      detectUsable.length === 0
+                        ? h('div', { className: 'realp-empty' }, t('pathsDetectEmpty'))
+                        : h(
+                            'div',
+                            { className: 'realp-detect-list' },
+                            detectUsable.map(function (row) {
+                              return h(
+                                'div',
+                                { className: 'realp-detect-row', key: 'dt-' + row.env },
+                                h('code', null, row.env),
+                                h(
+                                  'div',
+                                  { className: 'realp-grow' },
+                                  row.found.map(function (candidate) {
+                                    return h(
+                                      'div',
+                                      { className: 'realp-detect-cand', key: 'dc-' + row.env + candidate },
+                                      h('span', { className: 'realp-grow', title: candidate }, candidate),
+                                      row.current === candidate
+                                        ? h('span', { className: 'realp-tag realp-tag-on' }, t('pathsInUse'))
+                                        : h(
+                                            'button',
+                                            { className: 'realp-btn', onClick: function () { useDetected(row.env, candidate); } },
+                                            t('pathsUseThis'),
+                                          ),
+                                    );
+                                  }),
+                                ),
+                              );
+                            }),
+                          ),
+                      // 有候选但在当前平台不生效的（pwndbg、binwalk…）单独说清楚。
+                      detectRows.length > detectUsable.length
+                        ? h('div', { className: 'realp-note realp-note-warn' }, t('pathsDetectGated', { n: detectRows.length - detectUsable.length }))
+                        : null,
+                    ),
+
+                // 自定义项：先登记键名（白名单的扩展），登记后才能填值。
+                h('div', { className: 'realp-custom' },
+                  h('div', { className: 'realp-detect-head' }, t('pathsCustomTitle')),
+                  h('p', { className: 'realp-section-hint' }, t('pathsCustomHint')),
+                  h(
+                    'div',
+                    { className: 'realp-custom-form' },
+                    h('input', {
+                      className: 'realp-input',
+                      placeholder: 'REA_SOMETHING_COMMAND',
+                      value: customDraft.env,
+                      onChange: function (event) { setCustomDraft(Object.assign({}, customDraft, { env: event.target.value.toUpperCase() })); },
+                    }),
+                    h(
+                      'select',
+                      {
+                        className: 'realp-input realp-custom-kind',
+                        value: customDraft.kind,
+                        onChange: function (event) { setCustomDraft(Object.assign({}, customDraft, { kind: event.target.value })); },
+                      },
+                      h('option', { value: 'file' }, t('pathsKindFile')),
+                      h('option', { value: 'dir' }, t('pathsKindDir')),
+                      h('option', { value: 'command' }, t('pathsKindCommand')),
+                      h('option', { value: 'url' }, t('pathsKindUrl')),
+                    ),
+                    h('input', {
+                      className: 'realp-input',
+                      placeholder: t('pathsCustomLabelPlaceholder'),
+                      value: customDraft.label,
+                      onChange: function (event) { setCustomDraft(Object.assign({}, customDraft, { label: event.target.value })); },
+                    }),
+                    h(
+                      'button',
+                      {
+                        className: 'realp-btn realp-btn-primary',
+                        disabled: pathsBusy || customDraft.env.trim() === '' || state.writable === false,
+                        onClick: function () { submitCustom('add', customDraft.env.trim()); },
+                      },
+                      t('pathsCustomAdd'),
+                    ),
+                  ),
+                  customKeys.length === 0
+                    ? null
+                    : h(
+                        'div',
+                        { className: 'realp-custom-list' },
+                        customKeys.map(function (key) {
+                          return h(
+                            'div',
+                            { className: 'realp-custom-row', key: 'ck-' + key },
+                            h('code', null, key),
+                            h(
+                              'button',
+                              { className: 'realp-btn', disabled: pathsBusy, onClick: function () { submitCustom('remove', key); } },
+                              t('pathsCustomRemove'),
+                            ),
+                          );
+                        }),
+                      ),
+                ),
               ),
               pathGroups.length === 0
                 ? h('div', { className: 'realp-empty' }, t('noMatch'))

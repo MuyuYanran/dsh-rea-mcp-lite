@@ -73,7 +73,7 @@ try {
   const state = await (await fetch(`${panel.base}/rea-lite/state`)).json();
   check('GET /state 返回状态本体', state.ok === true && typeof state.configPath === 'string');
   check('状态里带工具位置目录', state.toolchains !== null && Array.isArray(state.toolchains.rows));
-  check('工具位置覆盖全部键与分组', state.toolchains.rows.length === 39 && state.toolchains.groups.length === 7);
+  check('工具位置覆盖全部键与分组', state.toolchains.rows.length === 39 && state.toolchains.groups.length === 8);
 
   const asDir = await (await fetch(`${panel.base}/rea-lite/toolchains?want=dir&path=${encodeURIComponent(REPO)}`)).json();
   check('GET 浏览：列出仓库根目录', asDir.ok === true && asDir.entries.some((entry) => entry.name === 'src'));

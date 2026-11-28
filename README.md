@@ -529,9 +529,9 @@ dsh plugin --profile desktop add "https://github.com/MuyuYanran/dsh-rea-mcp-lite
 
 ```bash
 node test/probe.mjs         # 32 项集成测试：握手 / 元工具 / 搜索 / 转发 / 热加载 / 热卸载 / 全量 / 自定义族 / 预设 / 外部工具位置
-node test/plugin.test.mjs   # 121 项插件自检：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
+node test/plugin.test.mjs   # 142 项插件自检：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
 node test/maintenance.test.mjs # 198 项：归类打分 / 追加归类 / 工具覆盖 / 版本比较 / 临时真仓库的 git 快进 / 预设 / 预设独立存储 / DSH 内核兼容声明 / 面板新接口
-node test/panel-render.test.mjs # 88 项：用最小 React 运行时真的重渲染设置页（含「工具位置」「更新与体检」「预设」「跟随宿主语言」各分支）
+node test/panel-render.test.mjs # 105 项：用最小 React 运行时真的重渲染设置页（含「工具位置」「更新与体检」「预设」「跟随宿主语言」各分支）
 node test/panel-http.test.mjs # 15 项：真 node:http 服务器 + 真 fetch 打面板接口（含中文/空格路径、坏 JSON、越权键）
 node test/reload-child.mjs  # 6 项子进程热重启：改 child.env → 重启 REA → 重新握手 → 重取工具列表 → 通知客户端
 node test/check-config.mjs  # 用真实 config.json 拉起 REA，确认全部工具可达
@@ -554,20 +554,33 @@ REA 只按 `PATH` 或 `REA_*` 变量找外部程序，它自己不装也不更�
 ```bash
 node src/cli.mjs toolchains list                       # 按分组列出 39 个位置 + 探测结果
 node src/cli.mjs toolchains list --no-probe            # 只报设没设，不碰文件系统
+node src/cli.mjs toolchains detect                     # 一键检测：扫 PATH 附近，只报告不写盘
+node src/cli.mjs toolchains detect D:/_Tools           # 指定根目录，往下走三层（工具目录/版本/bin）
 node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe
 node src/cli.mjs toolchains set REA_GDB_COMMAND=gdb    # 裸命令名：按 PATHEXT 在 PATH 里找
 node src/cli.mjs toolchains clear REA_TSHARK_COMMAND
+node src/cli.mjs toolchains add REA_MY_TOOL --kind=file --label=我的工具   # 先登记
+node src/cli.mjs toolchains remove REA_MY_TOOL                            # 撤销登记（连带删值）
 ```
 
-七个分组共 39 个键：反汇编与调试（objdump / rizin / gdb / pwndbg / Cutter）、反编译器与 IDE（Ghidra / IDA / JEB / kuna / Hopper）、
+七个内置分组共 39 个键：反汇编与调试（objdump / rizin / gdb / pwndbg / Cutter）、反编译器与 IDE（Ghidra / IDA / JEB / kuna / Hopper）、
 托管代码与移动端（ILSpy / jadx / apktool / binwalk / adb）、网络与信号（tshark / capinfos / sigrok-cli / mitmdump）、
 固件与系统（dconf / xprop / unblob / WABT / wakaru / swiftc）、受限执行与构建（agentenv / docker / pwntools / 五个 prlimit）、
-浏览器（Chromium）。
+浏览器（Chromium）。第八个分组「自定义」是空的，装你自己登记的键。
 
-四条设计约束：
+六条设计约束：
 
 - **只认目录里的键**。不在 `src/toolchains.mjs` 名单里的变量一律拒绝 —— 否则这个回环面板就是任意环境注入入口。
+- **名单之外要「先登记再填值」**。内置目录没覆盖到的 `REA_*` 键（REA 升级后新增的、或者是别的 REA 分支的），
+  必须先 `toolchains add` / 页面上的「登记」写进 `config.toolchainCustom`，之后才允许给它填值。
+  这样白名单是可审计、可撤销的一份清单，而不是「任何 `REA_` 开头的键都放行」；
+  撤销登记会**连带删掉已填的值**，不留「页面上看不到却仍在生效」的键。
+  键名必须形如 `REA_SOMETHING`，且 `REA_TOKEN` / `REA_SOCKET` / `REA_LOG_LEVEL` 这类 REA 内部变量拒绝登记（它们不是「工具在哪」）。
 - **探测不执行程序**。`stat` + `PATH` 查找就够回答「这个路径对不对」；跑一遍才能确认可用，等于把面板变成命令执行器。
+- **一键检测只报告，不写盘**。猜出来的路径不该悄悄生效（猜错的话用户会以为工具坏了）。流程是：
+  `toolchains detect` → 看到对的那条 → 页面点「用这个」（或 `toolchains set`）→ 保存。
+  检测对同名文件也会挑：`command` 型只收可执行后缀（`.exe/.cmd/.bat/.com/.ps1`），
+  不会把 `cutter\share\magic\python` 这种同名脚本当成 `REA_PWNTOOLS_PYTHON`。
 - **存的时候不做存在性校验**。可以先填好、稍后再装；探测结果只是提示，不阻止保存。但 URL 类键会校验协议（只收 http/https）。
 - **保存前按 REA 自己的 schema 预检格式**。这条是踩出来的：REA 的 `environmentSchema` 是**整体校验**，
   一个键不合格就 `ConfigurationError` + `exit 1`，263 个工具一个都不出来 —— 不是「那个工具不可用」。
@@ -578,6 +591,11 @@ node src/cli.mjs toolchains clear REA_TSHARK_COMMAND
   `REA_GHIDRA_NATIVEAOT_JAR`…）、`.gpr` 项目标记（`REA_GHIDRA_PROJECT_PATH`）、POSIX-only 目录
   （`REA_GHIDRA_CHECKPOINT_DIR`）、loopback + `/mcp` 的 JEB 地址，以及**跨键互斥**
   （检查点目录不能与已有项目 / NativeAOT 插件同时设置）。任何一条不满足就整批不写，并说明原因。
+
+**平台门禁也要提前说清**。有 17 个键在 REA 源码里是 `platform === "linux"` 硬判（pwndbg、binwalk、unblob、wakaru、
+kuna、mitmdump、pwntools、五个 prlimit、dconf、xprop…），Windows 上填得再对也不会启用。
+这些行在页面上标「本平台不适用」、在 `toolchains list` 里是 `–`，检测也把它们折叠起来单独计数 ——
+免得用户以为「填了没生效 = 我填错了」。
 
 **REA 内部没有「扫描全部外部工具」的能力**：可用性是运行时逐个族判定的，失败就报 `capability_unavailable`。
 所以「这台机器到底缺什么」只能由网关自己算，`data/tools-model.json` 也回答不了这个问题。

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { normalizePresets } from './presets.mjs';
 import { readPresetStore, writePresetStore, presetStorePath } from './preset-store.mjs';
+import { normalizeCustom } from './toolchains.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT = path.resolve(HERE, '..');
@@ -39,6 +40,11 @@ export const DEFAULTS = {
   // 命名预设：{ <名字>: { activeBundles, lite?, shortDescription?, metaTools?, label?, note?, savedAt? } }。
   // 存「一套可切换的视角」，与 activeBundles（此刻生效的那一套）是两回事。
   presets: {},
+  // 自定义工具位置：{ <REA_* 变量名>: { label, kind, hint?, hintEn? } }。
+  // 这是「白名单的扩展」——只有登记在这里的键，写入口才认（见 toolchains.mjs）。
+  // 与 child.env 分开存：删掉一条登记不该悄悄留下一个仍在生效的值，
+  // 但两者也确实不是一件事（登记是「这个键有意义」，值是「它在哪」）。
+  toolchainCustom: {},
   // 自动更新设置。默认全关：更新会改本机安装，必须由用户显式开启。
   updates: {
     self: { remote: 'origin', checkOnStart: false },
@@ -144,6 +150,7 @@ export function loadConfig() {
     // 预设来自独立存储（见 preset-store.mjs）：它们不该待在会被插件升级替换掉的 config.json 里。
     // 坏条目按条丢弃，不让一条垃圾拖垮整页。
     presets: resolvePresets(user),
+    toolchainCustom: normalizeCustom(user.toolchainCustom),
     updates: {
       self: { ...DEFAULTS.updates.self, ...(user.updates?.self ?? {}) },
       rea: { ...DEFAULTS.updates.rea, ...(user.updates?.rea ?? {}) },
@@ -168,6 +175,9 @@ export function saveConfig(config) {
     persistRuntimeSwitch: config.persistRuntimeSwitch,
     toolCallTimeoutMs: config.toolCallTimeoutMs,
     updates: config.updates ?? DEFAULTS.updates,
+    // 自定义工具位置的**登记**要落盘：它是白名单的扩展，丢了就等于
+    // 用户辛苦登记的那批键下次读回时全被当成「不认识的键」拒收。
+    toolchainCustom: config.toolchainCustom ?? {},
     child: config.child,
   };
   const target = configPath();

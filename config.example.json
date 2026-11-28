@@ -3,6 +3,7 @@
   "activeBundles": [],
   "customBundles": {},
   "bundleExtras": {},
+  "toolchainCustom": {},
   "metaTools": true,
   "lite": "mild",
   "shortDescription": true,

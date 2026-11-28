@@ -276,7 +276,8 @@ const happyClassify = {
  * toolFilter, pickedBundle, report, maintBusy, maintLog, maintError, classify, maintLive,
  * presetName, presetNote, presetError,
  * tab, bundleSeg, presetSeg, bundleFilter, presetFilter, bundleChip, page, toolPage,
- * pathsDraft, pathsFilter, pathsOnlySet, browseFor, browseState, pathsBusy, pathsError。
+ * pathsDraft, pathsFilter, pathsOnlySet, browseFor, browseState, pathsBusy, pathsError,
+ * detectBusy, detectResult, customDraft。
  * 新 state 一律追加在末尾（插在中间会让后面所有槽位错位，已经踩过一次）。
  */
 const HOOK = {
@@ -322,6 +323,10 @@ const HOOK = {
   browseState: 37,
   pathsBusy: 38,
   pathsError: 39,
+  // ── 一键检测与自定义项（2026-11-29 新增，同样追加在末尾）
+  detectBusy: 40,
+  detectResult: 41,
+  customDraft: 42,
 };
 
 // ── 1. 首屏（state=null） ───────────────────────────────────────────────────
@@ -657,12 +662,13 @@ function baseToolchains(overrides = {}) {
   ];
   return {
     rows,
+    custom: [],
     groups: [
       { id: 'disasm', label: '反汇编与调试', labelEn: 'Disassembly & debugging' },
       { id: 'network', label: '网络与信号', labelEn: 'Network & signals' },
       { id: 'firmware', label: '固件与系统', labelEn: 'Firmware & system' },
     ],
-    counts: { total: rows.length, set: 3, ok: 1, missing: 1, invalid: 1, unset: 1, unknown: 0 },
+    counts: { total: rows.length, set: 3, ok: 1, missing: 1, invalid: 1, unset: 1, unknown: 0, gated: 0 },
     ...overrides,
   };
 }
@@ -745,6 +751,68 @@ console.log('\n分区：工具位置');
     return textOf(tree).join(' ');
   })();
   check('英文词典下工具位置页也翻译', english.includes('External tool locations') && english.includes('Save changes'));
+
+  // ── 一键检测 ──
+  check('页面上有一键检测按钮', text.includes('一键检测'));
+  check('没检测过时不显示结果区', !text.includes('扫描了'));
+
+  const detected = render({ toolchains: baseToolchains() }, [
+    [HOOK.detectResult, {
+      scanned: 118,
+      rows: [
+        {
+          env: 'REA_TSHARK_COMMAND', label: 'tshark', kind: 'command', gate: null, gateReason: null,
+          found: ['D:/tools/tshark.exe', 'D:/other/tshark.exe'], current: 'D:/tools/tshark.exe',
+        },
+        {
+          env: 'REA_GDB_COMMAND', label: 'gdb', kind: 'command', gate: null, gateReason: null,
+          found: ['D:/tools/gdb.exe'], current: '',
+        },
+        {
+          env: 'REA_BINWALK_COMMAND', label: 'binwalk', kind: 'command', gate: 'linux',
+          gateReason: 'REA 只在 Linux 上启用这一项（当前是 win32），填了也不会生效',
+          found: ['D:/tools/binwalk.exe'], current: '',
+        },
+        {
+          env: 'REA_ADB_PATH', label: 'adb', kind: 'command', gate: null, gateReason: null,
+          found: [], current: '',
+        },
+      ],
+    }],
+  ]);
+  check('检测结果显示扫了多少目录', detected.includes('扫描了 118 个目录'));
+  check('检测结果列出候选路径', detected.includes('D:/other/tshark.exe'));
+  check('当前已在用的候选标成「当前使用」', detected.includes('当前使用'));
+  check('可填的候选给出「用这个」', detected.includes('用这个'));
+  check('捡到候选但在当前平台不生效的单独提示', detected.includes('2 个候选在当前平台不生效') || detected.includes('1 个候选在当前平台不生效'));
+  check('没捡到的键不进结果区', !detected.includes('REA_ADB_PATH'));
+
+  const detectedEmpty = render({ toolchains: baseToolchains() }, [[HOOK.detectResult, { scanned: 40, rows: [] }]]);
+  check('一个都没捡到时说清楚', detectedEmpty.includes('没找到候选'));
+  check('检测中时按钮显示进度', render({ toolchains: baseToolchains() }, [[HOOK.detectBusy, true]]).includes('检测中'));
+
+  // ── 自定义工具位置 ──
+  check('有自定义登记区', text.includes('自定义工具位置'));
+  check('说明要先登记才能填值', text.includes('先在这里登记'));
+  check('登记按钮存在', text.includes('登记'));
+
+  const withCustom = render(
+    { toolchains: baseToolchains({ custom: ['REA_MY_OWN_TOOL'] }) },
+  );
+  check('已登记的自定义项列出来', withCustom.includes('REA_MY_OWN_TOOL'));
+  check('已登记的自定义项有撤销按钮', withCustom.includes('撤销'));
+
+  // 登记表单是受控输入：值在 props 里。
+  check(
+    '自定义键名输入框把大写回填到 value',
+    hasProp(renderTree({ toolchains: baseToolchains() }, [[HOOK.customDraft, { env: 'REA_X', kind: 'dir', label: '' }]]), 'value', 'REA_X'),
+  );
+
+  // gated 计数也要显示（否则用户不知道「本平台不适用」有多少）。
+  const gatedText = render({
+    toolchains: baseToolchains({ counts: { total: 39, set: 3, ok: 1, missing: 1, invalid: 1, unset: 1, unknown: 0, gated: 17 } }),
+  });
+  check('显示本平台不适用的条数', gatedText.includes('本平台不适用 17'));
 }
 
 // ── 9. 跟随宿主语言 ────────────────────────────────────────────────────────

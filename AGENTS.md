@@ -242,7 +242,7 @@ JEB 要 loopback、互斥连带拒绝、正常值放行）。**负向对照**：
 | `src/updates.mjs` | 更新检查与应用（git 快进 / npm 升级 / 工具覆盖差集） | 检查必须只读；快进只在干净且无本地提交时执行 |
 | `src/maintenance.mjs` | 把体检/更新/归类/快照串成流水线，CLI 与面板与元工具共用 | 写动作只在这里实现一份，别在入口处复制判断 |
 | `src/probe-client.mjs` | 一次性 REA 会话取 `tools/list`（兼容现代/旧握手） | 现代协议要带 `_meta`；两代握手都要能连 |
-| `src/toolchains.mjs` | 外部工具位置目录：39 个 `REA_*` 路径变量的分组、类型（command/file/dir/url）、探测（`stat` + `PATH` 查找，**不执行**程序）、白名单与格式预检、写回 `child.env` | 新键只加进这份清单，别在面板里散着写；探测**绝不允许跑程序**（否则回环面板就是命令执行入口）；存时不做存在性校验，但 URL 类必须校验协议；**格式必须按 REA 的 zod schema 预检**（见第 11 条），否则一个键就能让 REA 整体起不来；面板/CLI/元工具三处共用 `setToolchains`，别各写一份 |
+| `src/toolchains.mjs` | 外部工具位置目录：39 个 `REA_*` 路径变量的分组、类型（command/file/dir/url）、探测（`stat` + `PATH` 查找，**不执行**程序）、白名单与格式预检、平台门禁（`gate`）、一键检测（`detectToolchains` + `expandDirs` 深扫）、自定义键登记（`customDef` / `normalizeCustom` / `addCustomToolchain` / `removeCustomToolchain`）、写回 `child.env` | 新键只加进这份清单，别在面板里散着写；探测**绝不允许跑程序**（否则回环面板就是命令执行入口）；存时不做存在性校验，但 URL 类必须校验协议；**格式必须按 REA 的 zod schema 预检**（见第 11 条），否则一个键就能让 REA 整体起不来；面板/CLI/元工具三处共用 `setToolchains`，别各写一份；**检测只报告、绝不写盘**（猜出来的路径不许悄悄生效）；`command` 型候选必须过 `executableName`（Windows 只认 `.exe/.cmd/.bat/.com/.ps1`），否则同名脚本会被当成可执行文件；自定义键**先登记再填值**，撤销登记要连带删 `child.env` 里的值 |
 | `src/cli.mjs` | 命令行：`status` / `list` / `use` / `custom` / `preset` / `toolchains` / `snapshot` / `classify` / `check` / `doctor` / `update-self` / `update-rea` | 新增子命令要同步分派分支与帮助文本两处 |
 | `dsh-plugin/` | DSH 设置页（宿主 + 客户端两半），也是发布到 npm 的包 | 客户端的幂等守卫用 `Symbol.for`，不能用模块级 `Symbol()`（HMR 会重复求值）；**新增 `useState` 一律追加在 `ReaLitePage` 末尾**（`test/panel-render.test.mjs` 按位置索引 hook 槽位，插在中间会让后面所有槽位错位）；`gateway/` 与 `LICENSE` 是 prepack 生成物，别手改（见第 9 条） |
 | `test/` | 见下节 | |
@@ -260,9 +260,9 @@ JEB 要 loopback、互斥连带拒绝、正常值放行）。**负向对照**：
 ## 四、验收：八个脚本，职责不重叠
 
 ```bash
-node test/plugin.test.mjs    # 121 项：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
+node test/plugin.test.mjs    # 142 项：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
 node test/maintenance.test.mjs # 198 项：归类打分、追加归类、工具覆盖、版本比较、临时真仓库的 git 快进、预设、预设独立存储、DSH 内核兼容声明、更新路径的命令执行、探针提前退出、面板新接口
-node test/panel-render.test.mjs # 88 项：最小 React 运行时重渲染整页（plugin.test.mjs 只覆盖首屏）
+node test/panel-render.test.mjs # 105 项：最小 React 运行时重渲染整页（plugin.test.mjs 只覆盖首屏）
 node test/panel-http.test.mjs  # 15 项：真 node:http + 真 fetch 打面板接口（中文/空格路径、坏 JSON、目录外键）
 node test/probe.mjs          # 32 项：真代理 + 真 REA，握手/元工具/转发/热加载/自定义族/预设/外部工具位置
 node test/reload-child.mjs   # 6 项：改 child.env → 重启 → 重新握手 → 重取工具 → 通知客户端

@@ -59,9 +59,18 @@ mcp__rea__maintenance { "action": "paths" }     # 外部工具位置（objdump/t
 
 `paths` 回答「这台机器到底有没有装某个外部工具」。REA 自己不装也不更新它们，只按 `PATH` 或
 `REA_*` 变量找；缺了就是运行时 `capability_unavailable`。看到某族的工具报不可用、或者要判断能不能
-做外部二进制分析（`e2e-check` 那类），先查这里，别靠猜。改这些位置：面板「工具位置」页，或
-`node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe`（写 `child.env`，代理会自动重启
-REA 子进程）。
+做外部二进制分析（`e2e-check` 那类），先查这里，别靠猜。
+
+改这些位置有三条路：
+
+- 面板「工具位置」页 —— 每行可浏览本机目录挑文件，改完一起保存。另有**一键检测**（扫 `PATH` 附近与
+  各盘 `_Tools`，列出每个键的候选；只报告不写盘，点「用这个」才填）和**「自定义」组**（内置目录外的
+  `REA_*` 键要「先登记再填值」，登记写 `config.json` 的 `toolchainCustom`）。
+- CLI：`node src/cli.mjs toolchains detect D:/_Tools` 看候选 →
+  `node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe` 保存
+  （写 `child.env`，代理会自动重启 REA 子进程）。`toolchains add REA_X --kind=file` 登记自定义键。
+- 别手改 `config.json`：一个键格式不对（例如 `REA_GHIDRA_CHECKPOINT_DIR` 填 Windows 盘符路径，它只收 POSIX）
+  REA 就整体 `exit 1`、263 个工具全不出来。两个写入口都会在保存前按 REA 自己的 schema 预检。
 
 `report` 里的「未归族」意味着 REA 升级后新增的工具还没进任何族：**这些工具仍然能用 `call_tool`
 调用**，只是不会被 `bundles` 加载进来。要用族的方式用它们，先归类：
