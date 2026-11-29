@@ -63,9 +63,9 @@ mcp__rea__maintenance { "action": "paths" }     # 外部工具位置（objdump/t
 
 改这些位置有三条路：
 
-- 面板「工具位置」页 —— 每行可浏览本机目录挑文件，改完一起保存。另有**一键检测**（扫 `PATH` 附近与
-  各盘 `_Tools`，列出每个键的候选；只报告不写盘，点「用这个」才填）和**「自定义」组**（内置目录外的
-  `REA_*` 键要「先登记再填值」，登记写 `config.json` 的 `toolchainCustom`）。
+- 面板「工具位置」页 —— 39 个键收在一个下拉菜单里，选一项就能浏览本机目录挑文件、改完一起保存。
+  另有**一键检测**（扫 `PATH` 附近与各盘 `_Tools`，列出每个键的候选；只报告不写盘，点「用这个」才填）
+  和**「自定义」组**（内置目录外的 `REA_*` 键要「先登记再填值」，登记写 `config.json` 的 `toolchainCustom`）。
 - CLI：`node src/cli.mjs toolchains detect D:/_Tools` 看候选 →
   `node src/cli.mjs toolchains set REA_TSHARK_COMMAND=D:/…/tshark.exe` 保存
   （写 `child.env`，代理会自动重启 REA 子进程）。`toolchains add REA_X --kind=file` 登记自定义键。

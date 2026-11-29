@@ -253,7 +253,8 @@ JEB 要 loopback、互斥连带拒绝、正常值放行）。**负向对照**：
 设置页客户端半（`dsh-plugin/lib/client.js`）还有两条硬约束：
 
 - **模块级组件不能引用组件内的 `t`**。`t` 是 `ReaLitePage` 的局部变量；`TabBar` / `Segmented` / `Chips` / `Pager` 这些定义在模块作用域，在里面写 `t(...)` 在浏览器里就是 ReferenceError、整页白屏。要用模块级的 `tr()`（它按 `localeRef` 取词）。自检脚本的假 React 会把这个异常吞掉，所以更危险。
-- **新增 `useState` 一律追加在 `ReaLitePage` 末尾**。`test/panel-render.test.mjs` 按位置索引 hook 槽位，插在中间会让后面所有槽位错位（已踩过一次：新增三个 state 后 panel-render 26 项里 11 项红）。
+- **新增 `useState` 一律追加在 `ReaLitePage` 末尾**。`test/panel-render.test.mjs` 按位置索引 hook 槽位，插在中间会让后面所有槽位错位（已踩过一次：新增三个 state 后 panel-render 26 项里 11 项红）。改完记得同步 `test/panel-render.test.mjs` 的 `HOOK` 表与它上面的注释名单。
+- **删掉一段 JSX 要连带 grep 变量名**。整页是一个函数，留下对已删变量的引用在浏览器里是 `ReferenceError` → 整页白屏，而 `test/panel-render.test.mjs` 只表现为若干项失败（工具位置改成下拉菜单时删了平铺区、留下 `pathProblemRows`，面板 3 项红）。改完先 `node --check dsh-plugin/lib/client.js`，再跑 panel-render。
 
 ---
 
@@ -262,7 +263,7 @@ JEB 要 loopback、互斥连带拒绝、正常值放行）。**负向对照**：
 ```bash
 node test/plugin.test.mjs    # 142 项：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
 node test/maintenance.test.mjs # 198 项：归类打分、追加归类、工具覆盖、版本比较、临时真仓库的 git 快进、预设、预设独立存储、DSH 内核兼容声明、更新路径的命令执行、探针提前退出、面板新接口
-node test/panel-render.test.mjs # 105 项：最小 React 运行时重渲染整页（plugin.test.mjs 只覆盖首屏）
+node test/panel-render.test.mjs # 110 项：最小 React 运行时重渲染整页（plugin.test.mjs 只覆盖首屏）
 node test/panel-http.test.mjs  # 15 项：真 node:http + 真 fetch 打面板接口（中文/空格路径、坏 JSON、目录外键）
 node test/probe.mjs          # 32 项：真代理 + 真 REA，握手/元工具/转发/热加载/自定义族/预设/外部工具位置
 node test/reload-child.mjs   # 6 项：改 child.env → 重启 → 重新握手 → 重取工具 → 通知客户端

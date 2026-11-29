@@ -277,7 +277,7 @@ const happyClassify = {
  * presetName, presetNote, presetError,
  * tab, bundleSeg, presetSeg, bundleFilter, presetFilter, bundleChip, page, toolPage,
  * pathsDraft, pathsFilter, pathsOnlySet, browseFor, browseState, pathsBusy, pathsError,
- * detectBusy, detectResult, customDraft。
+ * detectBusy, detectResult, customDraft, pathPick。
  * 新 state 一律追加在末尾（插在中间会让后面所有槽位错位，已经踩过一次）。
  */
 const HOOK = {
@@ -327,6 +327,8 @@ const HOOK = {
   detectBusy: 40,
   detectResult: 41,
   customDraft: 42,
+  // ── 工具位置下拉菜单（2026-11-29 新增，追加在末尾）
+  pathPick: 43,
 };
 
 // ── 1. 首屏（state=null） ───────────────────────────────────────────────────
@@ -694,17 +696,43 @@ console.log('\n分区：工具位置');
   const text = render({ toolchains: baseToolchains() });
   check('工具位置页列出环境变量名', text.includes('REA_TSHARK_COMMAND'));
   // 已保存的路径是 <input value>，不在文本节点里 → 按 props 找。
-  check('工具位置页把已保存的路径填进输入框', hasProp(renderTree({ toolchains: baseToolchains() }), 'value', 'D:/tools/tshark.exe'));
-  check('工具位置页按分组渲染', text.includes('反汇编与调试') && text.includes('网络与信号'));
+  // 现在一次只画下拉里选中的那一行，所以断言要跟着选（默认落在第一个有问题的行）。
+  check(
+    '工具位置页把已保存的路径填进输入框',
+    hasProp(renderTree({ toolchains: baseToolchains() }, [[HOOK.pathPick, 'REA_TSHARK_COMMAND']]), 'value', 'D:/tools/tshark.exe'),
+  );
+  check('工具位置页按分组渲染', hasProp(renderTree({ toolchains: baseToolchains() }), 'label', '反汇编与调试')
+    && hasProp(renderTree({ toolchains: baseToolchains() }), 'label', '网络与信号'));
   check('「找不到」的行给出原因', text.includes('路径不存在'));
-  check('「类型不对」的行给出原因', text.includes('这里要填目录'));
+  // 一次只画一行，所以「类型不对」的原因要选中那一行才看得到。
+  check(
+    '「类型不对」的行给出原因',
+    render({ toolchains: baseToolchains() }, [[HOOK.pathPick, 'REA_WABT_BIN_DIRECTORY']]).includes('这里要填目录'),
+  );
   check('标记出缺失与类型不对的条数', text.includes('找不到 1') && text.includes('类型不对 1'));
   check('给出已设置计数', text.includes('3/4 已设置'));
   check('有保存按钮', text.includes('保存改动'));
   check('选择器默认不展开', !text.includes('选择位置 ·'));
 
   // 没设的行也要显示（否则用户看不到还能填哪些）。
-  check('未设置的键也列出来', text.includes('REA_GDB_COMMAND') && text.includes('未设置'));
+  check('未设置的键也在下拉里', hasProp(renderTree({ toolchains: baseToolchains() }), 'value', 'REA_GDB_COMMAND'));
+  check(
+    '选中未设置的键时状态是「未设置」',
+    render({ toolchains: baseToolchains() }, [[HOOK.pathPick, 'REA_GDB_COMMAND']]).includes('未设置'),
+  );
+
+  // ── 下拉菜单：一次只画一行 ────────────────────────────────────────────
+  check('工具位置页有下拉菜单', hasProp(renderTree({ toolchains: baseToolchains() }), 'className', 'realp-pathpick-select'));
+  check('下拉里有全部四个键', ['REA_TSHARK_COMMAND', 'REA_RIZIN_COMMAND', 'REA_WABT_BIN_DIRECTORY', 'REA_GDB_COMMAND']
+    .every((env) => hasProp(renderTree({ toolchains: baseToolchains() }), 'value', env)));
+  // 默认落在第一个「找不到/类型不对」的行：打开页面先看到要修的东西。
+  check(
+    '默认选中第一个有问题的行',
+    hasProp(renderTree({ toolchains: baseToolchains() }), 'value', 'D:/gone/rizin.exe'),
+  );
+  const picked = render({ toolchains: baseToolchains() }, [[HOOK.pathPick, 'REA_GDB_COMMAND']]);
+  check('选中哪一项就只画哪一项的输入框', picked.includes('原生调试会话') && !picked.includes('抓包解析'));
+
 
   // 「只看已设置」把未设置的行筛掉。
   const onlySet = render({ toolchains: baseToolchains() }, [[HOOK.pathsOnlySet, true]]);

@@ -523,7 +523,7 @@ up in one long scroll:
 | **Groups** | Custom bundles (visual editor: every tool on the left, the selection on the right, drag or tick) | — |
 | **Presets** | Named presets: capture the current selection and schema profile, load it back in one click | Sub-menu: all presets / by time saved; a name filter; 5 per page; **shows the store location** (outside the plugin directory, so plugin updates do not clear it) |
 | **Tools** | Search tools by name or description and see which bundles own them and what they cost | 12 per page |
-| **Tool locations** | 39 external program locations (objdump / tshark / gdb / Ghidra / adb …): where each one is, whether it is set, whether the path works; pick files or folders in an in-page browser, then save them together | a name filter; an "only configured" toggle |
+| **Tool locations** | 39 external program locations (objdump / tshark / gdb / Ghidra / adb …): where each one is, whether it is set, whether the path works. A dropdown picks one entry and only that one is edited; pick files or folders in an in-page browser, then save them together | a name filter; an "only configured" toggle; one-click detection; custom keys |
 | **Updates & health** | Conclusions for this repo / the REA package / tool coverage, the write actions, and the auto-update switches | "query REA live" toggle |
 
 Per section:
@@ -546,15 +546,17 @@ Per section:
   instead of silently doing nothing.
 - A **Tool locations** section: REA does not install or update external tools — it only looks them up
   through `PATH` or the `REA_*` variables, and until now those values could only be edited by hand in
-  `config.json` (one wrong letter meant `capability_unavailable`). All 39 locations are now listed in
-  seven groups (disassembly & debugging / decompilers & IDEs / managed code & mobile / network &
-  signals / firmware & system / sandboxed execution & build / browser). Each row shows the variable,
-  its kind (file / folder / command / URL), the current value, and the **probed state** (ok / not set /
-  not found / wrong kind, with a reason). "Choose…" opens an in-page browser for picking a file or a
-  folder; "Save changes" writes the whole batch back into `child.env`. Saving is whitelisted (keys
-  outside the catalog are refused) and atomic (one bad entry means nothing is written); a bare command
-  name such as `tshark` is resolved against `PATHEXT` on `PATH` and reported as "not found on PATH" if
-  missing — it is never executed.
+  `config.json` (one wrong letter meant `capability_unavailable`). All 39 locations now live in a
+  **dropdown**: seven groups (disassembly & debugging / decompilers & IDEs / managed code & mobile /
+  network & signals / firmware & system / sandboxed execution & build / browser) flattened out is more
+  than one screen can carry, so only the selected entry is drawn — and the page opens on the first row
+  that is "not found / wrong kind". Each option is marked `!` (needs work), `✓` (found) or `•` (unsaved
+  change). The selected row shows the variable, its kind (file / folder / command / URL), the current
+  value, and the **probed state** (ok / not set / not found / wrong kind, with a reason). "Choose…"
+  opens an in-page browser for picking a file or a folder; "Save changes" writes the whole batch back
+  into `child.env`. Saving is whitelisted (keys outside the catalog are refused) and atomic (one bad
+  entry means nothing is written); a bare command name such as `tshark` is resolved against `PATHEXT`
+  on `PATH` and reported as "not found on PATH" if missing — it is never executed.
 - A "which bundle owns this tool" search box, over 263 tools by name or description.
 
 ```bash
@@ -652,7 +654,7 @@ machine environment variable too, so the settings page and the gateway read and 
 node test/probe.mjs         # 32 integration tests: handshake / meta-tools / search / forwarding / hot load / hot unload / everything / custom bundles / presets / tool locations
 node test/plugin.test.mjs   # 142 plugin checks: a fake Cordis context drives the panel API (including the location browse, save and refusal paths)
 node test/maintenance.test.mjs # 198 checks: classification scoring / extras merge / tool coverage / version comparison / git fast-forward on a temporary real repo / presets / the standalone preset store / the DSH kernel compatibility declaration / new panel routes
-node test/panel-render.test.mjs # 105 checks: re-renders the whole settings page on a minimal React runtime (every "Tool locations", "Updates & health", "Presets" and "host locale" branch)
+node test/panel-render.test.mjs # 110 checks: re-renders the whole settings page on a minimal React runtime (every "Tool locations", "Updates & health", "Presets" and "host locale" branch)
 node test/panel-http.test.mjs # 15 checks: a real node:http server and real fetch against the panel routes (CJK and spaced paths, broken JSON, out-of-catalog keys)
 node test/reload-child.mjs  # 6 child hot-restart checks: change child.env → restart REA → re-handshake → refetch tools → notify client
 node test/check-config.mjs  # starts REA with the real config.json and confirms every tool is reachable
