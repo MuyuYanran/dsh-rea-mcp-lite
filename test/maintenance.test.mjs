@@ -504,7 +504,7 @@ console.log('\n面板接口（/maintenance /classify /updates /presets）');
   const ctx = {
     effect(fn) { fn(); },
     get(name) {
-      if (name === 'tools') return { schemas: () => [] };
+    if (name === 'tools') return { getAll: () => [] };
       if (name === 'loader') return { entries: () => [] };
       return undefined;
     },
@@ -803,8 +803,23 @@ console.log('\nDSH 内核兼容声明');
 
   // 已声明的内核版本：0.2.0 之后每一条线都要在这里出现，新的预发布线出现时**主动**加进来，
   // 并确认两个范围都收得住 —— 忘了加，就是这次要防的那种「静默不兼容」。
-  const claimed = ['0.1.6-alpha.1', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.0', '0.2.1-alpha.3', '0.2.1-rc.2', '0.2.1-rc.5', '0.2.1', '0.2.2-alpha.2', '0.2.2-rc.5', '0.2.2', '0.2.9'];
-  const refused = ['0.1.5', '0.3.0-0', '0.3.0-rc.1', '0.3.0', '1.0.0'];
+  //
+  // 0.3.0-rc.1 是 2026-12-14 实测的内核（桌面端 app-boot 0.3.0-rc.1）：当时 `engines.dsh`
+  // 还停在 `<0.3.0-0`，整个 bundle 被跳过 —— 设置页 404、`/rea-lite/state` 探测不到，
+  // 而内核默认不打日志。范围因此加到 0.3.x，并顺手核对了两处会静默失效的接口：
+  // `ctx.tools.schemas()` 已换成可组合注册表的 `getAll()`（见 lib/index.js 的 liveReaTools），
+  // `webServer.register({kind:'prefix'})`、`settings.section`、`LocaleSnapshot.active` 均未变。
+  const claimed = [
+    '0.1.6-alpha.1',
+    '0.2.0-rc.1', '0.2.0-rc.2', '0.2.0',
+    '0.2.1-alpha.3', '0.2.1-rc.2', '0.2.1-rc.5', '0.2.1',
+    '0.2.2-alpha.2', '0.2.2-rc.5', '0.2.2', '0.2.9',
+    '0.3.0-0', '0.3.0-rc.1', '0.3.0', '0.3.1-0', '0.3.1', '0.3.2', '0.3.9',
+  ];
+  // 注意 0.3.x 中段（如 0.3.2-rc.1）不在两个名单里：内置内核语义会用 `>=0.3.1-0 <0.4.0-0`
+  // 收住它（真实加载走的就是这个语义），而 pnpm/npm 语义下没有同三元组的预发布界会报 peer 警告。
+  // 真出现这条线时按第 10 条给它补一段 `>=0.3.2-0 <0.3.3-0`，再把它加进 claimed。
+  const refused = ['0.1.5', '0.4.0-0', '0.4.0-rc.1', '0.4.0', '1.0.0'];
 
   const peerMisses = claimed.filter((version) => !satisfiesRange(version, peerRange));
   const peerMissesPlain = claimed.filter((version) => !satisfiesRange(version, peerRange, { includePrerelease: true }));
@@ -819,10 +834,12 @@ console.log('\nDSH 内核兼容声明');
     claimed.every((version) => satisfiesRange(version, peerRange) === satisfiesRange(version, peerRange, { includePrerelease: true })),
   );
 
-  // 0.2.1-rc.5 是当前最新的 rc 线：单独点出来，免得将来把范围写窄了还看不出来。
+  // 0.2.1-rc.5 与 0.3.0-rc.1 是两条被实测过的 rc 线：单独点出来，免得将来把范围写窄了还看不出来。
   check('peer 范围明确覆盖 0.2.1-rc.5', satisfiesRange('0.2.1-rc.5', peerRange));
-  check('范围挡住了 0.3.0 系（未验证的内核不该被默默接受）',
-    refused.every((version) => !satisfiesRange(version, peerRange) && !satisfiesRange(version, engineRange)));
+  check('peer 范围明确覆盖 0.3.0-rc.1（本次实测的内核）', satisfiesRange('0.3.0-rc.1', peerRange));
+  check('engines.dsh 明确覆盖 0.3.0-rc.1', satisfiesRange('0.3.0-rc.1', engineRange, { includePrerelease: true }));
+  check('范围挡住了 0.4.0 系（未验证的内核不该被默默接受）',
+    refused.every((version) => !satisfiesRange(version, peerRange, { includePrerelease: true }) && !satisfiesRange(version, engineRange, { includePrerelease: true })));
 
   // 插件清单里内核要读的字段：bundle patch、客户端半、图标与本地化资源。
   const patchRel = pkg.dsh?.bundle?.patch;

@@ -504,13 +504,15 @@ mcp__rea__bundles { "action": "remove-preset", "preset": "native-deep" }
 Once installed, **Settings → REA tools** gains a page.
 
 **Kernel requirement**: DSH 0.2.0 and later (including prereleases such as 0.2.1-rc.5 and
-0.2.2-alpha.x), with the 0.1.6-alpha.1 line still in range. That range lives in
-`dsh-plugin/package.json` as `engines.dsh` plus the `@deepseek-ai/dsh` peer, and **DSH evaluates it
-when it loads a bundle**: on a mismatch the whole bundle is skipped — the settings page simply
-disappears, and nothing is logged by default. Each 0.2.x prerelease line is listed explicitly,
-because semver's prerelease rule makes a range like `>=0.2.0-rc.1 <0.3.0-0` fail to cover
-`0.2.1-rc.5` for pnpm/npm; the "DSH kernel compatibility declaration" section of
-`node test/maintenance.test.mjs` recomputes this version by version.
+0.2.2-alpha.x) through 0.3.x (0.3.0-rc.1 included, tested), with the 0.1.6-alpha.1 line still in
+range. That range lives in `dsh-plugin/package.json` as `engines.dsh` plus the `@deepseek-ai/dsh`
+peer, and **DSH evaluates it when it loads a bundle**: on a mismatch the whole bundle is skipped —
+the settings page simply disappears, and nothing is logged by default. Each prerelease line is
+listed explicitly, because semver's prerelease rule makes a range like `>=0.2.0-rc.1 <0.3.0-0` fail
+to cover `0.2.1-rc.5` for pnpm/npm; the "DSH kernel compatibility declaration" section of
+`node test/maintenance.test.mjs` recomputes this version by version. DSH 0.3.0 replaced
+`ctx.tools.schemas()` with the composable registry's `getAll()`; the panel's live measurement reads
+both.
 
 The page is split into **seven sections** (a top-level tab bar), and each section brings its own
 sub-menu, filters and pagination — 260+ tools, 13 bundles and any number of presets no longer pile

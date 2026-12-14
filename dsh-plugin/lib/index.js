@@ -180,19 +180,26 @@ function probeWritable(configPath) {
 /**
  * DSH 工具注册表里的实测成本：只数 mcp__rea__* 的工具。
  * 这是「模型此刻到底要花多少上下文」的唯一权威答案，面板用它验证热切换是否生效。
+ *
+ * 两代内核的读法（都要留着，插件要跨版本共存）：
+ * - DSH 0.3.0 起 `ctx.tools` 换成可组合注册表（`ToolRegistry`），清单走 `getAll()`，
+ *   返回 `ToolDefinition[]`（字段仍是 name / description / parameters）；`schemas()` 已不存在。
+ * - 0.2.x 及更早只有非公开的 `schemas()`，返回同形状的纯 schema 数组。
+ * `getAll()` 在根注册表未就绪时会抛 ToolRegistryUnavailableError，所以整段仍然兜住。
  */
 export function liveReaTools(ctx) {
   const service = ctx?.get?.('tools');
-  let schemas = [];
+  let entries = [];
   try {
-    if (service !== undefined && typeof service.schemas === 'function') schemas = service.schemas();
+    if (service !== undefined && typeof service.getAll === 'function') entries = service.getAll();
+    else if (service !== undefined && typeof service.schemas === 'function') entries = service.schemas();
   } catch {
-    schemas = [];
+    entries = [];
   }
   let toolCount = 0;
   let chars = 0;
   const prefix = `mcp__${SERVER_NAME}__`;
-  for (const schema of schemas ?? []) {
+  for (const schema of entries ?? []) {
     const toolName = schema?.name;
     if (typeof toolName !== 'string' || !toolName.startsWith(prefix)) continue;
     toolCount += 1;

@@ -2,7 +2,7 @@
 
 [rea-mcp-lite](https://github.com/MuyuYanran/dsh-rea-mcp-lite) 的设置页：在 **设置 → REA 工具** 里勾选功能族、看清每个族的上下文成本、约一秒热切换，不用改配置文件也不用重启 DSH。
 
-要求 DSH **0.2.0 及以上**（含 0.2.1-rc.5、0.2.2-alpha.x 这类预发布）；`0.1.6-alpha.1` 起的旧线也仍在支持范围内。这个范围写在本包 `package.json` 的 `engines.dsh` 与 `@deepseek-ai/dsh` peer 里，DSH 加载 bundle 时会真的拿它做判定，不匹配就整个 bundle 被跳过（设置页直接消失，默认不打日志）。
+要求 DSH **0.2.0 及以上**（含 0.2.1-rc.5、0.2.2-alpha.x 这类预发布）**到 0.3.x**（含 0.3.0-rc.1，已实测）；`0.1.6-alpha.1` 起的旧线也仍在支持范围内。这个范围写在本包 `package.json` 的 `engines.dsh` 与 `@deepseek-ai/dsh` peer 里，DSH 加载 bundle 时会真的拿它做判定，不匹配就整个 bundle 被跳过（设置页直接消失，默认不打日志）。0.3.0 起 `ctx.tools` 换成可组合注册表，面板「会话内实测」对新旧两代读法都兼容。
 
 ```
 dsh plugin --profile desktop add link:/path/to/dsh-rea-mcp-lite/dsh-plugin

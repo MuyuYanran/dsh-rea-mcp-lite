@@ -31,7 +31,10 @@ function check(name, condition, detail = '') {
 
 // ── 测试替身 ────────────────────────────────────────────────────────────────
 
-function fakeCtx({ schemas = [], entries = [] } = {}) {
+// toolsShape 模拟两代内核的读法（见 lib/index.js 的 liveReaTools）：
+//   registry = DSH 0.3.0+ 的可组合注册表（getAll()），legacy = 0.2.x 的 schemas()，
+//   none = 服务在但没有清单接口（必须退化成 0，而不是抛）。
+function fakeCtx({ schemas = [], entries = [], toolsShape = 'registry' } = {}) {
   const routes = [];
   const cleanups = [];
   return {
@@ -46,7 +49,11 @@ function fakeCtx({ schemas = [], entries = [] } = {}) {
         };
       },
       get(name) {
-        if (name === 'tools') return { schemas: () => schemas };
+        if (name === 'tools') {
+          if (toolsShape === 'registry') return { getAll: () => schemas };
+          if (toolsShape === 'legacy') return { schemas: () => schemas };
+          return {};
+        }
         if (name === 'loader') return { entries: () => entries };
         return undefined;
       },
@@ -147,7 +154,7 @@ try {
   const schemaChars = (name, description, parameters) =>
     JSON.stringify({ name, description, inputSchema: parameters }).length;
 
-  const { apply, name, inject, resolveGatewayRoot, computeState, gatewayCandidates, scanPatch, patchDisabledNames, patchLayers, reaServerState, resolvePatchPath } = await import(
+  const { apply, name, inject, liveReaTools, resolveGatewayRoot, computeState, gatewayCandidates, scanPatch, patchDisabledNames, patchLayers, reaServerState, resolvePatchPath } = await import(
     pathToFileURL(path.join(PLUGIN, 'lib', 'index.js')).href
   );
   const { BUNDLES } = await import(pathToFileURL(path.join(REPO, 'src', 'bundles.mjs')).href);
@@ -224,6 +231,16 @@ try {
     `live=${state.live.tokens}`,
   );
   check('识别出 rea 服务器已连接', state.server.phase === 'active', state.server.phase);
+  // 跨内核共存的读法：0.3.0 走 getAll()，0.2.x 走 schemas()，都没有时退化成 0 而不是抛。
+  check(
+    '实测清单兼容旧内核的 schemas() 读法',
+    liveReaTools(fakeCtx({ schemas: reaSchemas, toolsShape: 'legacy' }).ctx).toolCount === 2,
+  );
+  check(
+    'tools 服务没有清单接口时实测退化为 0（不抛）',
+    liveReaTools(fakeCtx({ schemas: reaSchemas, toolsShape: 'none' }).ctx).toolCount === 0,
+  );
+  check('没有 tools 服务时实测退化为 0（不抛）', liveReaTools({ get: () => undefined }).toolCount === 0);
   const webBundle = state.bundles.find((b) => b.id === 'web');
   // 族内工具数随 REA 版本变化（6.8.0 是 15 个，6.10.1 是 17 个），所以不写死：基准从快照派生，
   // 断言的是「面板数与快照里带 web 标记的工具数一致」这条口径关系。

@@ -169,8 +169,18 @@ process.env.REA_LITE_DATA_DIR = <同一个临时目录>        // ← 少了这�
 所以范围按 0.2.x 的每条预发布线显式列出：
 
 ```
->=0.1.6-alpha.1 <0.2.0-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.2.2-0 || >=0.2.2-0 <0.3.0-0
+>=0.1.6-alpha.1 <0.2.0-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.2.2-0
+  || >=0.2.2-0 <0.3.0-0 || >=0.3.0-0 <0.3.1-0 || >=0.3.1-0 <0.4.0-0
 ```
+
+2026-12-14 就是这条坑的第二次实例：桌面端内核升到 **0.3.0-rc.1**，`engines.dsh` 还停在
+`<0.3.0-0`，于是整个 bundle 被跳过 —— 表现是设置页消失、`GET /rea-lite/state` 直接 404，
+而内核默认不打日志（用户数据根下也没有 logs 目录可查）。**判断"插件有没有被加载"要用活的
+请求探，不要靠日志**：`/rea-lite/state` 404 而 `/` 与 `/api/*` 都 401 时，基本就是 bundle
+被跳过。同一轮还发现 `ctx.tools.schemas()` 在 0.3.0 被换成可组合注册表的 `getAll()`
+（返回 `ToolDefinition[]`，字段仍是 name/description/parameters），`lib/index.js` 的
+`liveReaTools` 现在两代读法都兼容；`webServer.register({kind:'prefix'})`、`settings.section`、
+`LocaleSnapshot.active`、`loader.entries()` 均未变。
 
 两种语义下结论一致，`test/maintenance.test.mjs` 的「DSH 内核兼容声明」一节逐版本复算这点，并把比较器本身也钉住
 （否则「测试通过」可能只是比较器在自说自话）。**内核开新预发布线时，把版本加进那一节的 `claimed` 列表**——
