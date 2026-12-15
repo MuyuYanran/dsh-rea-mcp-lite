@@ -211,6 +211,7 @@ window.__ModuleLoader__.load({
         },
         configPath: '配置写入',
         readOnly: '配置文件不可写，只能查看。',
+        compatLabel: '内核适配',
         searchTitle: '查工具属于哪个族',
         searchPlaceholder: '输入工具名或描述关键词，例如 decompile / adb / plist',
         searchEmpty: '没有匹配的工具。',
@@ -448,6 +449,7 @@ window.__ModuleLoader__.load({
         },
         configPath: 'Writes to',
         readOnly: 'The config file is not writable; this page is read-only.',
+        compatLabel: 'Kernel',
         searchTitle: 'Which bundle owns a tool',
         searchPlaceholder: 'Type a tool name or description keyword, e.g. decompile / adb / plist',
         searchEmpty: 'No matching tool.',
@@ -2946,7 +2948,20 @@ window.__ModuleLoader__.load({
             )
           : null,
 
-        h('div', { className: 'realp-foot' }, t('configPath') + '：' + state.configPath),
+        h(
+          'div',
+          { className: 'realp-foot' },
+          t('configPath') + '：' + state.configPath,
+          state.compat
+            ? ' · ' +
+                t('compatLabel') +
+                '：' +
+                (state.compat.kernel?.version ?? '?') +
+                ' · ' +
+                (state.compat.tools?.source ?? '?') +
+                (state.compat.http?.registerShape ? ' · ' + state.compat.http.registerShape : '')
+            : '',
+        ),
       );
     }
 

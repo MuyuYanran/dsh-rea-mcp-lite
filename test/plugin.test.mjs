@@ -12,6 +12,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
 const PLUGIN = path.join(REPO, 'dsh-plugin');
 
+// 工具位置的键数与分组数从目录本身派生，不写死 —— 加一个新键不该弄红测试。
+const { TOOLCHAINS, GROUPS } = await import(pathToFileURL(path.join(REPO, 'src', 'toolchains.mjs')).href);
+
 /** 直接读快照文件，用于和插件报告的数值交叉核对（避免把工具数量写死在测试里）。 */
 function readSnapshotRaw() {
   return JSON.parse(fs.readFileSync(path.join(REPO, 'data', 'tools-model.json'), 'utf8'));
@@ -241,6 +244,17 @@ try {
     liveReaTools(fakeCtx({ schemas: reaSchemas, toolsShape: 'none' }).ctx).toolCount === 0,
   );
   check('没有 tools 服务时实测退化为 0（不抛）', liveReaTools({ get: () => undefined }).toolCount === 0);
+  // 能力协商结论要随状态一起出，且 fakeCtx 是 registry 形状 ⇒ 报告里应认出 getAll()。
+  check(
+    '状态里带内核能力协商结论（工具清单来源可读）',
+    state.compat !== null && state.compat !== undefined && state.compat.tools.source === 'getAll',
+    JSON.stringify(state.compat?.tools),
+  );
+  check(
+    '能力协商结论里的内核版本读不到时如实留空（不是错误）',
+    state.compat.kernel.version === null || typeof state.compat.kernel.version === 'string',
+    `${state.compat.kernel.version}`,
+  );
   const webBundle = state.bundles.find((b) => b.id === 'web');
   // 族内工具数随 REA 版本变化（6.8.0 是 15 个，6.10.1 是 17 个），所以不写死：基准从快照派生，
   // 断言的是「面板数与快照里带 web 标记的工具数一致」这条口径关系。
@@ -430,8 +444,8 @@ try {
   // 状态里带上工具位置：真实网关有 toolchains.mjs，所以必须不是 null。
   const stateWithPaths = await call(handler, { url: '/rea-lite/state' });
   check('状态里带工具位置目录', stateWithPaths.payload.toolchains !== null);
-  check('工具位置目录覆盖全部 39 个键', stateWithPaths.payload.toolchains.rows.length === 39, String(stateWithPaths.payload.toolchains.rows.length));
-  check('工具位置按 8 个分组给出（含自定义组）', stateWithPaths.payload.toolchains.groups.length === 8, String(stateWithPaths.payload.toolchains.groups.length));
+  check(`工具位置目录覆盖全部 ${TOOLCHAINS.length} 个键`, stateWithPaths.payload.toolchains.rows.length === TOOLCHAINS.length, String(stateWithPaths.payload.toolchains.rows.length));
+  check(`工具位置按 ${GROUPS.length} 个分组给出（含自定义组）`, stateWithPaths.payload.toolchains.groups.length === GROUPS.length, String(stateWithPaths.payload.toolchains.groups.length));
 
   // 保存：写进 config.child.env，返回的 state 里能读到。
   const saved = await call(handler, { method: 'POST', url: '/rea-lite/toolchains', body: { env: { REA_TSHARK_COMMAND: 'D:/tools/tshark.exe' } } });

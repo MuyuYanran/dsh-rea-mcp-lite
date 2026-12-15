@@ -8,9 +8,9 @@
 
 ## 一、这个仓库到底在解决什么问题
 
-REA（`rea-agents`）是一个 MCP 服务器，提供 263 个逆向工程工具（6.10.1）。直连它，模型每次都要吃掉约 88k token 的工具定义。本仓库是一个 **stdio MCP 代理**，把「工具定义」变成按需加载：默认只暴露 5 个元工具（约 646 tok），其余工具随时可通过 `call_tool` 调用。
+REA（`rea-agents`）是一个 MCP 服务器，提供 285 个逆向工程工具（7.1.0）。直连它，模型每次都要吃掉约 114k token 的工具定义。本仓库是一个 **stdio MCP 代理**，把「工具定义」变成按需加载：默认只暴露 5 个元工具（约 646 tok），其余工具随时可通过 `call_tool` 调用。
 
-核心设计取舍是 **按需暴露（progressive disclosure），不是压缩 schema**。理由在 README 的「为什么不是压缩 schema」一节。注意这个论证在 6.10 之后换了依据：6.10 起 `outputSchema` 默认不发（`REA_MCP_OUTPUT_SCHEMA_PROFILE` 默认 `off`，263 个工具里 0 个带它），所以报文里 89.9% 都是**会进上下文**的部分；实测各手段收益是「把描述压成一句省 35%、只裁 schema 省 8.7%」，而省不掉的是「每个工具的存在成本」。别再把精力花在砍 schema 上。
+核心设计取舍是 **按需暴露（progressive disclosure），不是压缩 schema**。理由在 README 的「为什么不是压缩 schema」一节。注意这个论证在 6.10 之后换了依据：6.10 起 `outputSchema` 默认不发（`REA_MCP_OUTPUT_SCHEMA_PROFILE` 默认 `off`，285 个工具里 0 个带它），所以报文里 88.3% 都是**会进上下文**的部分；7.1.0 实测各手段收益是「把描述压成一句省 46%、只裁 schema 省 11.8%」，而省不掉的是「每个工具的存在成本」。别再把精力花在砍 schema 上。
 
 架构一句话：
 
@@ -34,8 +34,9 @@ DSH ──stdio──> src/proxy.mjs ──stdio──> rea.mjs mcp（子进程�
 | 6.7.0 | 207 | ~26.9k tok |
 | 6.8.0 | 229 | ~35.5k tok |
 | 6.10.1 | 263 | 50.0k tok |
+| 7.1.0 | 285 | 55.8k tok |
 
-6.4.0 → 6.7.0 工具多了 37 个，成本反而降了 44%——因为 6.7.0 的 `compact` schema profile 裁得更狠（最大的几个工具 schema 从 6–9k 字符压到 500–900）。我为此白查了一轮「快照生成是不是有 bug」。6.8.0 裁剪强度没再变，成本跟着工具数涨回去（+32%）；6.10.1 工具再多 34 个、成本继续涨（50.0k）。所以「工具多了成本反而降」不是规律，只是那一次的事实。
+6.4.0 → 6.7.0 工具多了 37 个，成本反而降了 44%——因为 6.7.0 的 `compact` schema profile 裁得更狠（最大的几个工具 schema 从 6–9k 字符压到 500–900）。我为此白查了一轮「快照生成是不是有 bug」。6.8.0 裁剪强度没再变，成本跟着工具数涨回去（+32%）；6.10.1 工具再多 34 个、成本继续涨（50.0k）；7.1.0 又多 22 个、55.8k。所以「工具多了成本反而降」不是规律，只是那一次的事实。
 
 **正确做法**：一切以 `data/tools-model.json` 为准，测试从它派生基准。参见 `test/plugin.test.mjs` 里的写法——那里曾经写死 `49k`、`99%`、`170`，升级后三个断言全红，而那是版本演进不是回归。
 
@@ -166,12 +167,29 @@ process.env.REA_LITE_DATA_DIR = <同一个临时目录>        // ← 少了这�
 坑在 semver 的预发布规则：一条 `>=0.2.0-rc.1 <0.3.0-0` **看着**覆盖 `0.2.1-rc.5`，但在**不开**
 `includePrerelease` 的调用方（pnpm/npm、第三方脚本）眼里不满足 —— 目标带预发布时，这一组比较子里必须有一个
 「同 `major.minor.patch` 三元组且自身带预发布」的界。内核开了 `includePrerelease`，pnpm 没开。
-所以范围按 0.2.x 的每条预发布线显式列出：
+所以范围按每条预发布线显式列出（下界 0.1.7-alpha.1 是宿主开始认 `dsh.bundle.patch` 的版本，0.4 段是前瞻声明 —— 适配层靠能力探测而不是版本分支，所以敢提前覆盖）：
 
 ```
->=0.1.6-alpha.1 <0.2.0-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.2.2-0
+>=0.1.7-alpha.1 <0.2.0-0 || >=0.2.0-rc.1 <0.2.1-0 || >=0.2.1-0 <0.2.2-0
   || >=0.2.2-0 <0.3.0-0 || >=0.3.0-0 <0.3.1-0 || >=0.3.1-0 <0.4.0-0
+  || >=0.4.0-0 <0.5.0-0
 ```
+
+`engines.dsh` 与 `peerDependencies["@deepseek-ai/dsh"]` 必须写成**同一串**（`test/maintenance.test.mjs` 第 16 节断言 `engineRange === peerRange`）。
+
+**跨内核适配层在 `dsh-plugin/lib/compat.js`（靠能力探测，不按版本号分支）**：
+
+| 导出 | 作用 |
+| --- | --- |
+| `KERNEL_MATRIX` | 取证表：≤0.1.6 无补丁层 / 0.1.7–0.2.0 判定走 peers / 0.2.1–0.2.2 走 engines / 0.3.x 清单读法 `getAll` / >0.3 全部探测 |
+| `DECLARED_MINORS` | `['0.1','0.2','0.3','0.4']`，与 `engines.dsh` 的次版本段对账，只在「跳到未声明新线」时告警 |
+| `readToolEntries(service)` | 依次试 `getAll` → `schemas` → `list` → `entries`，返回 `{entries, source, error}`；全失败返回 `source:'none'` 且不抛 |
+| `modelVisiblePart(entry)` | 收敛两代字段：`inputSchema = entry.parameters ?? entry.inputSchema ?? {}`（0.3 起叫 `parameters`） |
+| `registerHttpRoute(webServer, {kind, path, handler})` | 返回 `{dispose, shape, error}`，`shape ∈ object | object-no-disposer | positional | unsupported | none`；**对象形状没抛就不回退位置形状**（否则同路径注册两遍），`/duplicate|已存在|already/` 的错直接透传 |
+| `compatReport(ctx, {httpShape})` | 汇总 `{kernel:{version,source,line,declared}, tools:{source,count,error}, http:{registerShape}, warnings}`；存活在 `GET /rea-lite/state` 的 `compat` 字段、设置页页脚一行、启动日志一行 |
+| `modelVisiblePart` / `readToolEntries` | `lib/index.js` 的 `liveReaTools` 改用它，于是 0.2/0.3 两代内核都能实测会话内工具数 |
+
+踩过的坑：`register()` 返回 `undefined` 时若判失败会回退位置形状 → `panel-http.test.mjs` 崩在 `handler is not a function`；`compat.js` 里 `register` 成功但没给 disposer 时必须算成功（`object-no-disposer`，退化为空 disposal）。
 
 2026-12-14 就是这条坑的第二次实例：桌面端内核升到 **0.3.0-rc.1**，`engines.dsh` 还停在
 `<0.3.0-0`，于是整个 bundle 被跳过 —— 表现是设置页消失、`GET /rea-lite/state` 直接 404，
@@ -198,7 +216,7 @@ process.env.REA_LITE_DATA_DIR = <同一个临时目录>        // ← 少了这�
 
 REA 的 `environmentSchema`（`dist/cli-runtime/environment-*.js`）是 **zod 整体校验**：
 `environmentSchema.safeParse(literals)` 任一键失败就 `ConfigurationError` + `exit 1`，
-**263 个工具一个都不出来** —— 不是「那个工具不可用」。2026-11-28 实测：
+**285 个工具一个都不出来** —— 不是「那个工具不可用」。2026-11-28 实测：
 把 `REA_GHIDRA_CHECKPOINT_DIR` 填成 `D:\_paths\Applications\_Tools\ghidra-checkpoints` 之后
 
 ```
@@ -252,7 +270,7 @@ JEB 要 loopback、互斥连带拒绝、正常值放行）。**负向对照**：
 | `src/updates.mjs` | 更新检查与应用（git 快进 / npm 升级 / 工具覆盖差集） | 检查必须只读；快进只在干净且无本地提交时执行 |
 | `src/maintenance.mjs` | 把体检/更新/归类/快照串成流水线，CLI 与面板与元工具共用 | 写动作只在这里实现一份，别在入口处复制判断 |
 | `src/probe-client.mjs` | 一次性 REA 会话取 `tools/list`（兼容现代/旧握手） | 现代协议要带 `_meta`；两代握手都要能连 |
-| `src/toolchains.mjs` | 外部工具位置目录：39 个 `REA_*` 路径变量的分组、类型（command/file/dir/url）、探测（`stat` + `PATH` 查找，**不执行**程序）、白名单与格式预检、平台门禁（`gate`）、一键检测（`detectToolchains` + `expandDirs` 深扫）、自定义键登记（`customDef` / `normalizeCustom` / `addCustomToolchain` / `removeCustomToolchain`）、写回 `child.env` | 新键只加进这份清单，别在面板里散着写；探测**绝不允许跑程序**（否则回环面板就是命令执行入口）；存时不做存在性校验，但 URL 类必须校验协议；**格式必须按 REA 的 zod schema 预检**（见第 11 条），否则一个键就能让 REA 整体起不来；面板/CLI/元工具三处共用 `setToolchains`，别各写一份；**检测只报告、绝不写盘**（猜出来的路径不许悄悄生效）；`command` 型候选必须过 `executableName`（Windows 只认 `.exe/.cmd/.bat/.com/.ps1`），否则同名脚本会被当成可执行文件；自定义键**先登记再填值**，撤销登记要连带删 `child.env` 里的值 |
+| `src/toolchains.mjs` | 外部工具位置目录：40 个 `REA_*` 路径变量的分组、类型（command/file/dir/url）、探测（`stat` + `PATH` 查找，**不执行**程序）、白名单与格式预检、平台门禁（`gate`）、一键检测（`detectToolchains` + `expandDirs` 深扫）、自定义键登记（`customDef` / `normalizeCustom` / `addCustomToolchain` / `removeCustomToolchain`）、写回 `child.env` | 新键只加进这份清单，别在面板里散着写；探测**绝不允许跑程序**（否则回环面板就是命令执行入口）；存时不做存在性校验，但 URL 类必须校验协议；**格式必须按 REA 的 zod schema 预检**（见第 11 条），否则一个键就能让 REA 整体起不来；面板/CLI/元工具三处共用 `setToolchains`，别各写一份；**检测只报告、绝不写盘**（猜出来的路径不许悄悄生效）；`command` 型候选必须过 `executableName`（Windows 只认 `.exe/.cmd/.bat/.com/.ps1`），否则同名脚本会被当成可执行文件；自定义键**先登记再填值**，撤销登记要连带删 `child.env` 里的值 |
 | `src/cli.mjs` | 命令行：`status` / `list` / `use` / `custom` / `preset` / `toolchains` / `snapshot` / `classify` / `check` / `doctor` / `update-self` / `update-rea` | 新增子命令要同步分派分支与帮助文本两处 |
 | `dsh-plugin/` | DSH 设置页（宿主 + 客户端两半），也是发布到 npm 的包 | 客户端的幂等守卫用 `Symbol.for`，不能用模块级 `Symbol()`（HMR 会重复求值）；**新增 `useState` 一律追加在 `ReaLitePage` 末尾**（`test/panel-render.test.mjs` 按位置索引 hook 槽位，插在中间会让后面所有槽位错位）；`gateway/` 与 `LICENSE` 是 prepack 生成物，别手改（见第 9 条） |
 | `test/` | 见下节 | |
@@ -271,9 +289,9 @@ JEB 要 loopback、互斥连带拒绝、正常值放行）。**负向对照**：
 ## 四、验收：八个脚本，职责不重叠
 
 ```bash
-node test/plugin.test.mjs    # 142 项：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
-node test/maintenance.test.mjs # 198 项：归类打分、追加归类、工具覆盖、版本比较、临时真仓库的 git 快进、预设、预设独立存储、DSH 内核兼容声明、更新路径的命令执行、探针提前退出、面板新接口
-node test/panel-render.test.mjs # 110 项：最小 React 运行时重渲染整页（plugin.test.mjs 只覆盖首屏）
+node test/plugin.test.mjs    # 147 项：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
+node test/maintenance.test.mjs # 228 项：归类打分、追加归类、工具覆盖、版本比较、临时真仓库的 git 快进、预设、预设独立存储、DSH 内核兼容声明、更新路径的命令执行、探针提前退出、面板新接口
+node test/panel-render.test.mjs # 112 项：最小 React 运行时重渲染整页（plugin.test.mjs 只覆盖首屏）
 node test/panel-http.test.mjs  # 15 项：真 node:http + 真 fetch 打面板接口（中文/空格路径、坏 JSON、目录外键）
 node test/probe.mjs          # 32 项：真代理 + 真 REA，握手/元工具/转发/热加载/自定义族/预设/外部工具位置
 node test/reload-child.mjs   # 6 项：改 child.env → 重启 → 重新握手 → 重取工具 → 通知客户端
@@ -324,7 +342,7 @@ node e2e-check.mjs           # 9 项：真实代理 → 真实 REA → 真实外
 | 面板/CLI 报「REA 工具列表超时」，而 REA 手工跑一下就退 | REA 6.10+ 的 `engines` 卡 Node 版本（实测 `^22.23.4 \|\| ^24.22.1 \|\| >=26.12.1`），DSH 内置 node 24.21.0 不满足；REA 只往 stderr 写一行就 exit 1，stdout 一个字节都没有 | 已修：探针接 `close` 事件并把 stderr 尾巴带进错误（`test/maintenance.test.mjs` 的「探针：子进程提前退出」）；真要跑 REA 就换 node（`child.command` 指向 `>=26.12.1`），别再等超时 |
 | 设置页里没有「工具位置」分页，或接口报「未知接口：/toolchains」 | **宿主半不会热重载**：DSH 只热替换客户端 bundle，`lib/index.js` 留在进程内存里（`client-hmr` 也只管浏览器侧）。磁盘代码是新的，但跑的是旧副本 | 重启 DSH 一次。验证：`GET /rea-lite/state` 的 `toolchains` 不为 `false`。别用 touch `profiles/<p>/package.json` 之类的办法试——重组合换不掉已加载的宿主半 |
 | 「工具位置」页看不到，但 `state.toolchains` 有值 | 前端 `TABS` 里那一项是 `state.toolchains ? {...} : null`，旧网关返回 `toolchains: null` 时**故意不显示分页**（而不是显示一个空页） | 这是设计：网关没有 `src/toolchains.mjs` 就不出现该分页。更新网关，而不是去改客户端 |
-| 改完工具位置后 REA 起不来，stderr 一行 `REA configuration is invalid: REA_XXX: …` 然后 `exit 1` | REA 的 `environmentSchema` 是整体校验，`child.env` 里一个键格式不对就整进程退出，263 个工具全没（见第 11 条）。REA 一次只报一条，别以为只有那一处错 | 工具位置页已在保存时预检（`constraintViolation`）；若绕过面板直接改了 `config.json`，用 `node src/cli.mjs toolchains list` 看哪几行被标成 `invalid`，再 `toolchains clear KEY` 清掉 |
+| 改完工具位置后 REA 起不来，stderr 一行 `REA configuration is invalid: REA_XXX: …` 然后 `exit 1` | REA 的 `environmentSchema` 是整体校验，`child.env` 里一个键格式不对就整进程退出，285 个工具全没（见第 11 条）。REA 一次只报一条，别以为只有那一处错 | 工具位置页已在保存时预检（`constraintViolation`）；若绕过面板直接改了 `config.json`，用 `node src/cli.mjs toolchains list` 看哪几行被标成 `invalid`，再 `toolchains clear KEY` 清掉 |
 | 探测报「PATH 里找不到」，但那个程序确实装了 | `command` 类的裸名字只按当前进程的 `PATH` + `PATHEXT` 找，而 DSH 的 `PATH` 可能和你的终端不同（尤其刚装完没重启） | 填绝对路径（`D:/…/tshark.exe`）最稳；或确认跑 DSH 的那个进程继承到了新的 `PATH` |
 
 ---

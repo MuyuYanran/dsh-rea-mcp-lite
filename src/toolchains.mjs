@@ -28,6 +28,7 @@ export const GROUPS = [
   { id: 'network', label: '网络与信号', labelEn: 'Network & signals' },
   { id: 'firmware', label: '固件与系统', labelEn: 'Firmware & system' },
   { id: 'sandbox', label: '受限执行与构建', labelEn: 'Sandboxed execution & build' },
+  { id: 'triage', label: '样本分诊', labelEn: 'Sample triage' },
   { id: 'browser', label: '浏览器', labelEn: 'Browser' },
   { id: 'custom', label: '自定义', labelEn: 'Custom' },
 ];
@@ -87,6 +88,10 @@ export const TOOLCHAINS = [
   { env: 'REA_SIGROK_PRLIMIT_COMMAND', group: 'sandbox', kind: 'command', label: 'prlimit (sigrok)', gate: 'linux', hint: '信号解码用的 prlimit（Linux）', hintEn: 'prlimit used for signal decoding (Linux)' },
   { env: 'REA_TSHARK_PRLIMIT_COMMAND', group: 'sandbox', kind: 'command', label: 'prlimit (tshark)', gate: 'linux', hint: '抓包解析用的 prlimit（Linux）', hintEn: 'prlimit used for packet parsing (Linux)' },
   { env: 'REA_JAVASCRIPT_PRLIMIT_COMMAND', group: 'sandbox', kind: 'command', label: 'prlimit (JS)', gate: 'linux', hint: 'JS 分析用的 prlimit（Linux）', hintEn: 'prlimit used for JS analysis (Linux)' },
+
+  // ── 样本分诊 ────────────────────────────────────────────────
+  // 7.1.0 的 inspect_yara_matches 用它；不填时 REA 会退回 PATH 里的 yara。
+  { env: 'REA_YARA_COMMAND', group: 'triage', kind: 'command', label: 'yara', hint: 'YARA 规则扫描（inspect_yara_matches）；不填就用 PATH 里的 yara', hintEn: 'YARA rule scanning (inspect_yara_matches); falls back to yara on PATH when blank' },
 
   // ── 浏览器 ─────────────────────────────────────────────────
   { env: 'REA_BROWSER_EXECUTABLE', group: 'browser', kind: 'command', label: '浏览器', hint: 'Playwright 用的 Chromium 可执行文件', hintEn: 'Chromium executable used by Playwright' },

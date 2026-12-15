@@ -21,49 +21,53 @@ coverage hints for missing ones.
 
 ## 效果
 
-以下数字按 **REA 6.10.1** 实测（`lite: "mild"` + 一句话描述，即默认档）：
+以下数字按 **REA 7.1.0** 实测（`lite: "mild"` + 一句话描述，即默认档）：
 
 | 场景 | 模型可见工具 | 约 token |
 | --- | --- | --- |
 | **默认（仅元工具）** | 5 | **646** |
-| 加载全部（经本代理裁剪后） | 268 | 50.0k |
-| 不用本代理（直连 REA，模型可见部分） | 263 | ~88k |
+| 加载全部（经本代理裁剪后） | 290 | 55.8k |
+| 不用本代理（直连 REA，模型可见部分） | 285 | ~114k |
 
 早期版本（REA 6.4.0，170 个工具）直连约 70k tok、经代理全量约 49k tok；到 6.7.0 变成 207 个工具、
 经代理全量约 26.9k tok（compact schema profile 的裁剪强度提高了）。6.8.0 的工具数回到 229 个，
-两边成本涨了约四成；6.10.1 是 263 个工具 / 直连 ~88k tok / 经代理 50.0k tok——省下的比例稳定在四成以上
-（见「版本适配」）。
+两边成本涨了约四成；6.10.1 是 263 个工具 / 直连 ~88k tok / 经代理 50.0k tok；7.1.0 涨到 285 个工具 /
+直连 ~114k tok / 经代理 55.8k tok —— 省下的比例反而从四成多升到 **51%**（见「版本适配」）。
 
 ## 为什么不是"压缩 schema"
 
 REA 从 6.10 起把 `outputSchema` 默认关掉了（`REA_MCP_OUTPUT_SCHEMA_PROFILE=off`），所以报文已经不像
-6.8 那样"91% 是看着吓人的 `outputSchema`"。6.10.1 实测的 `tools/list` 报文（默认设置）：
+6.8 那样"91% 是看着吓人的 `outputSchema`"。7.1.0 实测的 `tools/list` 报文（默认设置）：
 
 | 口径 | 字符数 | 占比 |
 | --- | --- | --- |
-| 报文全文（263 个工具） | 351,858 | 100%（≈98k tok） |
-| `inputSchema` | 159,168 | 45.2% |
-| `description` | 140,977 | 40.1% |
-| `annotations` + `title` | 29,338 | 8.3% |
-| **真正进模型上下文的（name + description + inputSchema）** | **316,208** | **89.9%** |
+| 报文全文（285 个工具） | 463,275 | 100%（≈129k tok） |
+| `inputSchema` | 198,515 | 42.9% |
+| `description` | 190,854 | 41.2% |
+| `annotations` + `title` | 31,307 | 6.8% |
+| **真正进模型上下文的（name + description + inputSchema）** | **408,898** | **88.3%** |
 
-也就是说：**现在报文里几乎全是会进上下文的部分**，`outputSchema` 在 263 个工具里**一个都没有**。
+也就是说：**现在报文里几乎全是会进上下文的部分**，`outputSchema` 在 285 个工具里**一个都没有**；
+7.1.0 反而给每个工具都加上了 `title` 与 `annotations`（285/285，共 31.3k 字符），这两样同样**不进**上下文。
 这反而让结论更硬：
 
 - 想靠"砍掉 `outputSchema`"省钱？现在没有可砍的了（想把它加回来是 `REA_MCP_OUTPUT_SCHEMA_PROFILE=compact`，
-  会给报文加 314k 字符，但那部分**仍然不进上下文**）。
+  会给报文加几百 k 字符，但那部分**仍然不进上下文**）。
 - 真正花钱的是**每个工具都要带一份 `description` + `inputSchema`**，而省钱的杠杆按收益排序是：
 
   | 手段 | 结果字符 | 相对直连 | 说明 |
   | --- | --- | --- | --- |
-  | 直连（不处理） | 316,208 | 100% | ≈88k tok |
-  | 只瘦 schema（`lite: "mild"`，描述不动） | 288,614 | 91.3% | 砍 `pattern`/`format` 这些只省 8.7% |
-  | 只把描述压成一句（schema 不动） | 205,117 | 64.9% | **省 35%**，收益主要来自这里 |
-  | 两者都做（默认档） | 177,523 | 56.1% | ≈49k tok |
-  | 再加激进裁剪（`lite: "aggressive"`） | 174,968 | 55.3% | 只多省 0.8%，不值得 |
+  | 直连（不处理） | 408,898 | 100% | ≈114k tok |
+  | 只瘦 schema（`lite: "mild"`，描述不动） | 360,585 | 88.2% | 砍 `pattern`/`format` 这些只省 11.8% |
+  | 只把描述压成一句（schema 不动） | 222,241 | 54.4% | **省 46%**，收益主要来自这里 |
+  | 两者都做（默认档） | 200,860 | 49.1% | ≈56k tok |
+  | 再加激进裁剪（`lite: "aggressive"`） | 197,875 | 48.4% | 只多省 0.7%，不值得 |
 
-一句话：**描述长度是第一大头，schema 冗余是小头**。而无论怎么裁，都省不掉"263 个工具各自的存在成本"——
-那只能靠**不要同时暴露**来解决。
+  （7.1.0 的 schema 比 6.10.1 重（198.5k vs 159.2k 字符），所以「只瘦 schema」的收益从 8.7% 涨到 11.8%；
+  但杠杆顺序没变。）
+
+ 一句话：**描述长度是第一大头，schema 冗余是小头**。而无论怎么裁，都省不掉"285 个工具各自的存在成本"——
+ 那只能靠**不要同时暴露**来解决。
 
 DSH 组装 LLM 请求时只映射三个字段 —— `@deepseek-ai/dsh-llm-deepseek/lib/index.js`：
 
@@ -79,8 +83,8 @@ tools: options.tools.map((tool) => ({
 `outputSchema` 只在 DSH 内部用于校验工具返回值，**完全不占上下文**（这也是本代理转发时保留它的原因）。
 
 于是本项目的核心是 **按需暴露（progressive disclosure）**：默认只摆 5 个元工具（646 tok），
-其余 263 个随时可用 `call_tool` 调到。schema 与描述瘦身只作为附带优化（`lite` / `shortDescription` 两档），
-能把"全量加载"从 88k 压到 50k，但省不掉那 50k —— 只有不加载才能省掉。
+其余 285 个随时可用 `call_tool` 调到。schema 与描述瘦身只作为附带优化（`lite` / `shortDescription` 两档），
+能把"全量加载"从 114k 压到 56k，但省不掉那 56k —— 只有不加载才能省掉。
 
 ## 工作原理
 
@@ -158,7 +162,7 @@ cp config.example.json config.json   # Windows: Copy-Item config.example.json co
 
 | 工具 | 作用 |
 | --- | --- |
-| `search_tools` | 在全部 263 个工具里搜（名字 + 说明），返回一句话用途、必填参数、所属族、是否已加载 |
+| `search_tools` | 在全部 285 个工具里搜（名字 + 说明），返回一句话用途、必填参数、所属族、是否已加载 |
 | `tool_schema` | 取某工具的**完整** inputSchema（未裁剪），用于精确构造复杂参数 |
 | `call_tool` | 调用**任意**工具（含未加载族的）：`{"tool":"analyze_function","arguments":{"procedure":"main"}}` |
 | `bundles` | 列出/切换功能族，以及管理命名预设：`action = list \| activate \| deactivate \| set \| save-preset \| load-preset \| remove-preset` |
@@ -168,24 +172,24 @@ cp config.example.json config.json   # Windows: Copy-Item config.example.json co
 
 ## 功能族
 
-下表按 **REA 6.10.1（263 个工具，`lite: "mild"`）** 实测；旧版本的数字见下方「版本适配」。
+下表按 **REA 7.1.0（285 个工具，`lite: "mild"`）** 实测；旧版本的数字见下方「版本适配」。
 
 | 族 | 工具数 | 约 token | 内容 |
 | --- | --- | --- | --- |
-| `native` | 60 | 8.9k | 原生静态分析（伪代码、汇编、交叉引用、注解、DWARF/ELF 依赖与展开表） |
-| `android` | 41 | 6.5k | Android / ADB / JEB（设备、日志、APK、Flutter、HarmonyOS、JNI 绑定） |
-| `web` | 17 | 5.2k | 网页/浏览器（CDP、网络、脚本、sourcemap、API 契约、Playwright trace） |
-| `nav` | 25 | 5.1k | 会话与导航（打开目标、游标、字节、段表、字节搜索） |
-| `formats` | 16 | 4.8k | Go / Rust / WASM / SQLite / Electron fuses / objdump / 模型权重 / .pyc / BEAM / .lnk / nupkg / NTFS |
-| `runtime` | 16 | 4.5k | 运行时捕获与包体（进程、固件、UEFI、EVM、应用包、发布面暴露面） |
-| `evidence` | 23 | 4.2k | 证据治理（对比、验证、未知项、重建账本、引导流程） |
-| `js` | 13 | 2.6k | JavaScript / Electron 应用图与语义追踪 |
-| `debug` | 20 | 2.5k | Frida / GDB / Rizin / Cutter 动态调试 |
-| `apple` | 14 | 1.5k | Objective-C / Swift / plist / 资源目录 / 动态库 |
-| `appbuild` | 10 | 1.5k | 构建机（Docker 里真的跑应用、截图/点击、检查点、导出构建环境） |
-| `capture` | 6 | 1.4k | PCAP / TShark / sigrok 逻辑信号 |
-| `managed` | 8 | 1.2k | .NET / 托管程序集 / 托管-原生边界 / Unity IL2CPP |
-| `all` | 263 | 49.3k | 全部（等价于直连 REA 的模型可见部分，但 schema 与描述更瘦） |
+| `native` | 67 | 10.6k | 原生静态分析（伪代码、汇编、交叉引用、注解、DWARF/ELF 依赖与展开表、PE overlay/展开表、工具链指纹） |
+| `android` | 41 | 7.6k | Android / ADB / JEB（设备、日志、APK、Flutter、HarmonyOS、JNI 绑定） |
+| `formats` | 22 | 6.1k | Go / Rust / WASM / SQLite / objdump / 模型权重 / .pyc / BEAM / .lnk / nupkg / NTFS / deb / EVTX / VSIX / OCI 镜像 / ESP NVS / LabVIEW |
+| `web` | 17 | 5.6k | 网页/浏览器（CDP、网络、脚本、sourcemap、API 契约、Playwright trace） |
+| `evidence` | 24 | 5.6k | 证据治理（对比、验证、未知项、重建账本、引导流程、YARA 命中） |
+| `runtime` | 20 | 5.5k | 运行时捕获与包体（进程、固件镜像/MMIO/向量表、UEFI、EVM、应用包、发布面暴露面） |
+| `js` | 13 | 3.0k | JavaScript / Electron 应用图与语义追踪 |
+| `nav` | 25 | 2.9k | 会话与导航（打开目标、游标、字节、段表、字节搜索、指令搜索） |
+| `managed` | 11 | 2.5k | .NET / 托管程序集 / C# 侧重（BAML、托管特性清单、protobuf 描述符）|
+| `debug` | 20 | 2.4k | Frida / GDB / Rizin / Cutter 动态调试 |
+| `appbuild` | 10 | 1.9k | 构建机（Docker 里真的跑应用、截图/点击、检查点、导出构建环境） |
+| `apple` | 15 | 1.8k | Objective-C / Swift / plist / 资源目录 / 动态库 / Mach-O function starts |
+| `capture` | 6 | 1.2k | PCAP / TShark / sigrok 逻辑信号 |
+| `all` | 285 | 55.8k | 全部（等价于直连 REA 的模型可见部分，但 schema 与描述更瘦） |
 
 > 族之间有重叠（`apple` 的工具也属 `native`，`runtime` 的部分工具同属 `js`/`web`），所以各族 token 相加 > `all`。
 
@@ -194,8 +198,16 @@ cp config.example.json config.json   # Windows: Copy-Item config.example.json co
 
 ### 版本适配（REA 6.5.0 起）
 
-REA 6.5.0 起新增 `debug` / `formats` / `capture` 三族。6.8.0 共 229 个工具，6.10.1 是 **263 个**，
-已全部归族。6.10.x 这批 64 个新工具按「文件是什么」分派，规则与 6.8 一致：
+REA 6.5.0 起新增 `debug` / `formats` / `capture` 三族。6.8.0 共 229 个工具，6.10.1 是 263 个，
+7.1.0 是 **285 个**，已全部归族。7.1.0 这批 22 个新工具仍按「文件是什么」分派：
+
+PE overlay / PE 展开表 / 原生工具链指纹 / 原生数据类型 / UniFFI 库 / 硬件指令 / 指令搜索进 `native`，
+deb 包 / EVTX / VSIX / OCI 镜像层 / ESP NVS / LabVIEW 资源进 `formats`，固件架构候选 / 固件 MMIO /
+向量表 / Windows 进程采样进 `runtime`，BAML / 托管特性清单 / protobuf 描述符进 `managed`，
+YARA 命中进 `evidence`，Mach-O function starts 进 `apple`。归类走 `node src/cli.mjs classify` +
+`config.json` 的 `bundleExtras`（内置清单仍人工维护，机器判断另存一层）。
+
+6.10.x 这批 64 个新工具按「文件是什么」分派，规则与 6.8 一致：
 
 PE/ELF/内核构建配置/DWARF 编译单元/ELF 依赖与展开表进 `native`，Windows `.lnk`、NuGet `.nupkg`、
 Maven/Gradle 元数据、V8 code cache、NTFS USN 日志进 `formats`，JNI 绑定比对进 `android`，
@@ -218,7 +230,8 @@ API 契约与 Playwright trace 进 `web`，UEFI 固件/NVRAM 与发布面暴露�
 
 **成本随版本变化，而且方向来回摆**：6.4.0 是 170 工具 / 全量约 49k tok；6.7.0 是 207 工具 / 全量约 26.9k tok
 （compact schema profile 裁剪更狠，把那批最大的工具 schema 从 6–9k 字符压到 500–900 字符，所以工具更多而成本更低）；
-6.8.0 是 229 工具 / 全量约 35.5k tok；6.10.1 是 263 工具 / 全量 50.0k tok（直连那一侧 ~88k）。
+6.8.0 是 229 工具 / 全量约 35.5k tok；6.10.1 是 263 工具 / 全量 50.0k tok（直连 ~88k）；
+7.1.0 是 285 工具 / 全量 55.8k tok（直连 ~114k）。
 所以不要把这几个数字当常量写进断言或文档；一切都以 `data/tools-model.json` 为准，
 切版本后重跑 `node src/cli.mjs snapshot`。
 
@@ -236,7 +249,7 @@ API 契约与 Playwright trace 进 `web`，UEFI 固件/NVRAM 与发布面暴露�
 - 右边是本组已选，点 × 移除；也支持把左边的工具**拖进**右边。
 - 「整族并入」可把某个内置族的工具一次性全加进来或全移出去，省得一个个点。
 - 改组名时，原来勾着的这个组会跟着改名，不会悄悄失效。
-- 顶部筛选框按名字或说明过滤，263 个工具里找起来也快。
+- 顶部筛选框按名字或说明过滤，285 个工具里找起来也快。
 
 > 为什么以勾选为主、拖动为辅：WCAG 2.5.7（AA）要求所有拖动操作都必须有非拖动的替代路径，纯拖拽界面对键盘和触屏用户不可用。所以这里是「勾选能用，拖动更好用」。
 
@@ -379,10 +392,10 @@ node src/cli.mjs classify [--apply] [--set tool=bundle,…]
   main 落后 origin/main 2 个提交（本地领先 0），可快进
     a18ab29 某个新提交
 == REA 本体 ==
-  已安装 6.10.1（pnpm @ D:/.../rea-agents）
-  npm 最新 6.10.1，无需升级
+  已安装 7.1.0（pnpm @ D:/.../rea-agents）
+  npm 最新 7.1.0，无需升级
 == 工具覆盖 ==
-  来源：live；当前 263 个工具，已归族 263 个
+  来源：live；当前 285 个工具，已归族 285 个
   全部工具都已归族，且没有过期条目。
 ```
 
@@ -429,7 +442,9 @@ mcp__rea__bundles { "action": "remove-preset", "preset": "原生深挖" }
 
 仓库里的 `dsh-plugin/` 是一个 DSH 插件（细节见 [dsh-plugin/README.md](dsh-plugin/README.md)），装好后在 **设置 → REA 工具** 多出一页。
 
-**内核版本要求**：DSH 0.2.0 及以上（含 0.2.1-rc.5、0.2.2-alpha.x 这类预发布）到 0.3.x（含 0.3.0-rc.1，已实测），`0.1.6-alpha.1` 起的旧线也仍在支持范围内。这个范围写在 `dsh-plugin/package.json` 的 `engines.dsh` 与 `@deepseek-ai/dsh` peer 里，**DSH 加载 bundle 时会真的拿它做判定**：不匹配就整个 bundle 被跳过 —— 设置页直接消失，而且默认不打日志。范围按每条预发布线显式列出，因为 semver 的预发布规则会让 `>=0.2.0-rc.1 <0.3.0-0` 这种写法在 pnpm/npm 眼里收不住 `0.2.1-rc.5`；`node test/maintenance.test.mjs` 的「DSH 内核兼容声明」一节会逐版本复算这一点。0.3.0 换掉了 `ctx.tools.schemas()`（改成可组合注册表的 `getAll()`），面板的「会话内实测」两种读法都兼容。
+**内核版本要求**：`0.1.7-alpha.1` 至 `0.4.x`。下界不是随手取的 —— 宿主到那一版才开始认 `dsh.bundle.patch`（0.1.5-rc.3 / 0.1.6-alpha.2 里那串字段根本不出现），更早的内核装上也只有插件包、没有补丁层。范围写在 `dsh-plugin/package.json` 的 `engines.dsh` 与 `@deepseek-ai/dsh` peer 里（**两份是同一串**），**DSH 加载 bundle 时会真的拿它做判定**：不匹配就整个 bundle 被跳过 —— 设置页直接消失、`GET /rea-lite/state` 直接 404，而且默认不打日志。范围按每条预发布线显式列出，因为 semver 的预发布规则会让 `>=0.2.0-rc.1 <0.3.0-0` 这种写法在 pnpm/npm 眼里收不住 `0.2.1-rc.5`；`node test/maintenance.test.mjs` 的「DSH 内核兼容声明」一节会逐版本复算这一点。
+
+**跨内核靠能力探测，不靠版本号分支**。`ctx.tools` 的读法换过代：0.0.x 只有 `schemas()`，0.2.x 加了 `toolSet`，0.3.0 干脆删掉 `schemas()` 换成可组合注册表的 `getAll()`（返回的 `ToolDefinition` 把 `inputSchema` 叫 `parameters`）。Web 路由的 `register()` 形状则从 0.0.1 到 0.3.0 一直没变。所以 `dsh-plugin/lib/compat.js` 按「这个 ctx 上有什么」逐项探测：清单读法依次试 `getAll` → `schemas` → `list` → `entries`，注册形状先试对象参数再试位置参数，读不到就降级并把结论报出来（设置页页脚一行、`GET /rea-lite/state` 的 `compat` 字段、启动日志一行）。版本号只用于展示与「跳到未声明的新线」告警。这也是敢把范围写到 `0.4.x` 的依据：API 再换代时插件降级，而不是整页消失。
 
 页面按**七个子菜单分区**（一级标签栏），每个分区里还有二级子菜单、筛选与分页——260 多个工具、13 个族、若干预设不再堆在一屏里滚动：
 
@@ -440,7 +455,7 @@ mcp__rea__bundles { "action": "remove-preset", "preset": "原生深挖" }
 | **分组** | 自定义分组（可视化编辑：左边全部工具、右边已选、可拖可勾） | — |
 | **预设** | 命名预设：存下当前勾选与裁剪档，一键读取 | 二级：全部预设 / 按保存时间；名字筛选框；每页 5 个；**显示存放位置**（在插件目录之外，升级插件不会清掉） |
 | **工具** | 按名字或说明搜工具，看它属于哪些族、要花多少上下文 | 每页 12 个 |
-| **工具位置** | 39 个外部程序位置（objdump / tshark / gdb / Ghidra / adb …）：在哪、有没有配、路径对不对。下拉选一项、只编辑那一项，点「选择…」浏览本机目录选，改完一起保存 | 名字筛选框；「只看已设置」开关；一键检测；自定义键登记 |
+| **工具位置** | 40 个外部程序位置（objdump / tshark / gdb / Ghidra / adb …）：在哪、有没有配、路径对不对。下拉选一项、只编辑那一项，点「选择…」浏览本机目录选，改完一起保存 | 名字筛选框；「只看已设置」开关；一键检测；自定义键登记 |
 | **更新与体检** | 本仓库 / REA 本体 / 工具覆盖三块结论 + 写动作 + 自动更新开关 | 「向 REA 实时查询」开关 |
 
 各分区要点：
@@ -451,8 +466,8 @@ mcp__rea__bundles { "action": "remove-preset", "preset": "原生深挖" }
 - **会话内实测**：DSH 工具注册表里真实存在的 `mcp__rea__*` 数量与字符数 —— 保存后约 1 秒跟随变化，用来确认热切换真的生效。
 - 状态灯显示 rea 服务器是 已连接 / 已在 MCP 管理里停用 / 启用但未连上；被停用时额外给出"去 MCP 管理启用"的指引。
 - **预设区块**：填名字存下当前勾选与裁剪档，每条预设都有「读取」「删除」，当前生效的那条会被标出来；预设引用的族若已不存在（自定义组被删/预设来自别的机器），会当场标红而不是静默失效。
-- **工具位置区块**：REA 自己不装、不更新外部工具，只按 `PATH` 或 `REA_*` 变量去找 —— 以前这些值只能手改 `config.json`，错一个字母就是 `capability_unavailable`。现在 39 个位置（按反汇编与调试 / 反编译器与 IDE / 托管代码与移动端 / 网络与信号 / 固件与系统 / 受限执行与构建 / 浏览器七组排列）放在一个**下拉菜单**里：39 行全平铺一屏读不动，所以一次只画选中的那一项，打开页面默认落在第一条「找不到 / 类型不对」的行上。下拉里每项标 `!`（有问题）、`✓`（已找到）、`•`（有未保存的改动）。选中那行显示：变量名、类型（文件 / 目录 / 命令 / URL）、当前值、以及**探到的状态**（正常 / 未设置 / 找不到 / 类型不对 + 原因）。点「选择…」在页面内浏览本机目录挑文件或目录；改完点「保存改动」一起写回 `child.env`。保存只走白名单（目录外的键一律拒绝），批量提交是原子的（有一条非法就整批不写）；裸命令名（如 `tshark`）会按 `PATHEXT` 在 `PATH` 里查，找不到只报「PATH 里找不到」，不会去执行它。
-- 「查工具属于哪个族」搜索框：在 263 个工具里按名字或说明搜。
+- **工具位置区块**：REA 自己不装、不更新外部工具，只按 `PATH` 或 `REA_*` 变量去找 —— 以前这些值只能手改 `config.json`，错一个字母就是 `capability_unavailable`。现在 40 个位置（按反汇编与调试 / 反编译器与 IDE / 托管代码与移动端 / 网络与信号 / 固件与系统 / 受限执行与构建 / 内容匹配 / 浏览器八组排列）放在一个**下拉菜单**里：40 行全平铺一屏读不动，所以一次只画选中的那一项，打开页面默认落在第一条「找不到 / 类型不对」的行上。下拉里每项标 `!`（有问题）、`✓`（已找到）、`•`（有未保存的改动）。选中那行显示：变量名、类型（文件 / 目录 / 命令 / URL）、当前值、以及**探到的状态**（正常 / 未设置 / 找不到 / 类型不对 + 原因）。点「选择…」在页面内浏览本机目录挑文件或目录；改完点「保存改动」一起写回 `child.env`。保存只走白名单（目录外的键一律拒绝），批量提交是原子的（有一条非法就整批不写）；裸命令名（如 `tshark`）会按 `PATHEXT` 在 `PATH` 里查，找不到只报「PATH 里找不到」，不会去执行它。
+- 「查工具属于哪个族」搜索框：在 285 个工具里按名字或说明搜。
 
 ```bash
 # 装进某个 profile（这里以 desktop 为例；web 同理）—— 依赖与 dsh.profile.bundles 都会自动登记
@@ -522,16 +537,16 @@ dsh plugin --profile desktop add "https://github.com/MuyuYanran/dsh-rea-mcp-lite
   重放握手、重取工具列表，再向客户端发 `notifications/tools/list_changed`——
   所以补工具路径不必重启 DSH。（`activeBundles` / `lite` 这类则照旧走轻量热更新。）
 - 工具位置不再需要手改 JSON：面板「工具位置」页与 `node src/cli.mjs toolchains` 都写 `child.env`，
-  且只接受 `src/toolchains.mjs` 目录里的那 39 个键（防止回环面板变成任意环境注入入口）。
+  且只接受 `src/toolchains.mjs` 目录里的那 40 个键（防止回环面板变成任意环境注入入口）。
   `toolchains list` 会逐个探测（`stat` + `PATH` 查找，**不执行**程序）并报告正常 / 找不到 / 类型不对。
 
 ## 自检
 
 ```bash
 node test/probe.mjs         # 32 项集成测试：握手 / 元工具 / 搜索 / 转发 / 热加载 / 热卸载 / 全量 / 自定义族 / 预设 / 外部工具位置
-node test/plugin.test.mjs   # 142 项插件自检：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
-node test/maintenance.test.mjs # 198 项：归类打分 / 追加归类 / 工具覆盖 / 版本比较 / 临时真仓库的 git 快进 / 预设 / 预设独立存储 / DSH 内核兼容声明 / 面板新接口
-node test/panel-render.test.mjs # 110 项：用最小 React 运行时真的重渲染设置页（含「工具位置」「更新与体检」「预设」「跟随宿主语言」各分支）
+node test/plugin.test.mjs   # 147 项插件自检：假 Cordis 上下文驱动面板 API（含工具位置的浏览、保存与拒绝路径）
+node test/maintenance.test.mjs # 228 项：归类打分 / 追加归类 / 工具覆盖 / 版本比较 / 临时真仓库的 git 快进 / 预设 / 预设独立存储 / DSH 内核兼容声明 / 面板新接口
+node test/panel-render.test.mjs # 112 项：用最小 React 运行时真的重渲染设置页（含「工具位置」「更新与体检」「预设」「跟随宿主语言」各分支）
 node test/panel-http.test.mjs # 15 项：真 node:http 服务器 + 真 fetch 打面板接口（含中文/空格路径、坏 JSON、越权键）
 node test/reload-child.mjs  # 6 项子进程热重启：改 child.env → 重启 REA → 重新握手 → 重取工具列表 → 通知客户端
 node test/check-config.mjs  # 用真实 config.json 拉起 REA，确认全部工具可达
@@ -542,7 +557,7 @@ node src/cli.mjs snapshot   # 重新生成工具成本快照 data/tools-model.js
 对应的 npm 脚本：`npm run test:panel` / `test:maintenance` / `test:render` / `test:http` / `test:reload` / `test:e2e` / `test:config` / `probe` / `snapshot` / `check` / `doctor` / `classify`。
 
 这些断言都不写死工具数量与 token 总量——它们随 REA 版本漂移（6.4.0 = 170 工具 / ~49k tok，
-6.7.0 = 207 工具 / ~26.9k tok，6.8.0 = 229 工具 / ~35.5k tok，6.10.1 = 263 工具 / 50.0k tok）。基准一律从快照文件派生。
+6.7.0 = 207 工具 / ~26.9k tok，6.8.0 = 229 工具 / ~35.5k tok，6.10.1 = 263 工具 / 50.0k tok，7.1.0 = 285 工具 / 55.8k tok）。基准一律从快照文件派生。
 
 改代码前建议先读 [AGENTS.md](AGENTS.md)：那里记了这个仓库的十条硬约束、代码地图、以及已经踩过的坑。
 
@@ -552,7 +567,7 @@ REA 只按 `PATH` 或 `REA_*` 变量找外部程序，它自己不装也不更�
 现在有两个写入口，都落在同一处（`child.env`）：
 
 ```bash
-node src/cli.mjs toolchains list                       # 按分组列出 39 个位置 + 探测结果
+node src/cli.mjs toolchains list                       # 按分组列出 40 个位置 + 探测结果
 node src/cli.mjs toolchains list --no-probe            # 只报设没设，不碰文件系统
 node src/cli.mjs toolchains detect                     # 一键检测：扫 PATH 附近，只报告不写盘
 node src/cli.mjs toolchains detect D:/_Tools           # 指定根目录，往下走三层（工具目录/版本/bin）
@@ -563,10 +578,10 @@ node src/cli.mjs toolchains add REA_MY_TOOL --kind=file --label=我的工具   #
 node src/cli.mjs toolchains remove REA_MY_TOOL                            # 撤销登记（连带删值）
 ```
 
-七个内置分组共 39 个键：反汇编与调试（objdump / rizin / gdb / pwndbg / Cutter）、反编译器与 IDE（Ghidra / IDA / JEB / kuna / Hopper）、
+八个内置分组共 40 个键：反汇编与调试（objdump / rizin / gdb / pwndbg / Cutter）、反编译器与 IDE（Ghidra / IDA / JEB / kuna / Hopper）、
 托管代码与移动端（ILSpy / jadx / apktool / binwalk / adb）、网络与信号（tshark / capinfos / sigrok-cli / mitmdump）、
 固件与系统（dconf / xprop / unblob / WABT / wakaru / swiftc）、受限执行与构建（agentenv / docker / pwntools / 五个 prlimit）、
-浏览器（Chromium）。第八个分组「自定义」是空的，装你自己登记的键。
+内容匹配（YARA）、浏览器（Chromium）。第九个分组「自定义」是空的，装你自己登记的键。
 
 六条设计约束：
 
@@ -583,7 +598,7 @@ node src/cli.mjs toolchains remove REA_MY_TOOL                            # 撤�
   不会把 `cutter\share\magic\python` 这种同名脚本当成 `REA_PWNTOOLS_PYTHON`。
 - **存的时候不做存在性校验**。可以先填好、稍后再装；探测结果只是提示，不阻止保存。但 URL 类键会校验协议（只收 http/https）。
 - **保存前按 REA 自己的 schema 预检格式**。这条是踩出来的：REA 的 `environmentSchema` 是**整体校验**，
-  一个键不合格就 `ConfigurationError` + `exit 1`，263 个工具一个都不出来 —— 不是「那个工具不可用」。
+  一个键不合格就 `ConfigurationError` + `exit 1`，285 个工具一个都不出来 —— 不是「那个工具不可用」。
   实测把 `REA_GHIDRA_CHECKPOINT_DIR` 填成 `D:\…` 就直接把 REA 拒了：
   `REA configuration is invalid: REA_GHIDRA_CHECKPOINT_DIR: must be an absolute POSIX directory path.`
 
@@ -614,7 +629,7 @@ kuna、mitmdump、pwntools、五个 prlimit、dconf、xprop…），Windows 上�
 
 ## 已知限制
 
-- 首次握手会向 REA 拉一次全量工具表（6.10.1 为 263 个 / 约 350KB，本机实测约 0.5s 完成握手+列表，这个数跟机器和磁盘缓存有关，只作量级参考），之后走缓存。
+- 首次握手会向 REA 拉一次全量工具表（7.1.0 为 285 个 / 约 463KB，本机实测约 0.5s 完成握手+列表，这个数跟机器和磁盘缓存有关，只作量级参考），之后走缓存。
 - 被裁剪的 schema 关键字让**调用前**的参数预校验变松，错误会晚一步由 REA 抛出（表现为工具返回结构化错误）。
 - 仅代理 stdio 类 MCP；`mode: "direct"` 是预留字段，未实现绕过网关的分支。
 - DSH 的 LLM 层已有 `defer_loading` 字段（`tool.deferLoading`）。若将来 DSH 允许在 MCP 工具上开启它，原生方案会比本代理更省；目前用不上，列为后续方向。

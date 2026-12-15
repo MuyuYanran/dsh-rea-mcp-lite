@@ -801,25 +801,33 @@ console.log('\nDSH 内核兼容声明');
   check('预发布规则：同一条界在内核语义下（includePrerelease）满足', satisfiesRange('0.2.1-rc.5', trap, { includePrerelease: true }));
   check('预发布规则：发行版两个语义一致（规则只作用于预发布目标）', satisfiesRange('0.2.1', trap) && satisfiesRange('0.2.1', trap, { includePrerelease: true }));
 
-  // 已声明的内核版本：0.2.0 之后每一条线都要在这里出现，新的预发布线出现时**主动**加进来，
+  // 已声明的内核版本：每一条线都要在这里出现，新的预发布线出现时**主动**加进来，
   // 并确认两个范围都收得住 —— 忘了加，就是这次要防的那种「静默不兼容」。
   //
-  // 0.3.0-rc.1 是 2026-12-14 实测的内核（桌面端 app-boot 0.3.0-rc.1）：当时 `engines.dsh`
-  // 还停在 `<0.3.0-0`，整个 bundle 被跳过 —— 设置页 404、`/rea-lite/state` 探测不到，
-  // 而内核默认不打日志。范围因此加到 0.3.x，并顺手核对了两处会静默失效的接口：
-  // `ctx.tools.schemas()` 已换成可组合注册表的 `getAll()`（见 lib/index.js 的 liveReaTools），
-  // `webServer.register({kind:'prefix'})`、`settings.section`、`LocaleSnapshot.active` 均未变。
+  // 下界从 0.1.6-alpha.1 抬到 0.1.7-alpha.1 是有据的（2026-12-15 从 npm 取历史包实测
+  // `@deepseek-ai/dsh-app-boot`）：0.1.5-rc.3 / 0.1.6-alpha.1 / 0.1.6-alpha.2 里没有
+  // `dsh.bundle.patch` 的读取逻辑（那两个版本里的 `patch` 字样是 cordis include 的补丁语义），
+  // 也没有 `skippedBundles` —— 宿主半不会加载，声明覆盖它等于骗人。0.1.7-alpha.1 起才有
+  // `"dsh": { "bundle": { "patch": ... } }` 的解析（源码注释里就写着我们这份清单的形状）。
+  //
+  // 判定机制也在换：0.1.7–0.2.0 只认 peerDependencies（`engines.dsh` 被忽略，源码里
+  // engines 相关命中数为 0），0.2.1 起 `engines.dsh` 存在则独占判定。所以两条范围都要写全。
+  //
+  // 0.4.x 是**前瞻声明**：那一代还没发布，声明它的前提是运行时靠能力探测降级而不是靠版本号猜
+  // （见 dsh-plugin/lib/compat.js 与下面第 16 节）。真出现 API 换代，面板 `compat` 字段会报出来。
   const claimed = [
-    '0.1.6-alpha.1',
+    '0.1.7-alpha.1', '0.1.7-rc.2', '0.1.9',
     '0.2.0-rc.1', '0.2.0-rc.2', '0.2.0',
     '0.2.1-alpha.3', '0.2.1-rc.2', '0.2.1-rc.5', '0.2.1',
     '0.2.2-alpha.2', '0.2.2-rc.5', '0.2.2', '0.2.9',
     '0.3.0-0', '0.3.0-rc.1', '0.3.0', '0.3.1-0', '0.3.1', '0.3.2', '0.3.9',
+    '0.4.0-0', '0.4.0-rc.1', '0.4.0', '0.4.9',
   ];
   // 注意 0.3.x 中段（如 0.3.2-rc.1）不在两个名单里：内置内核语义会用 `>=0.3.1-0 <0.4.0-0`
   // 收住它（真实加载走的就是这个语义），而 pnpm/npm 语义下没有同三元组的预发布界会报 peer 警告。
   // 真出现这条线时按第 10 条给它补一段 `>=0.3.2-0 <0.3.3-0`，再把它加进 claimed。
-  const refused = ['0.1.5', '0.4.0-0', '0.4.0-rc.1', '0.4.0', '1.0.0'];
+  // 0.1.6 系同理被挡住：宿主补丁层在那一代还不存在。
+  const refused = ['0.1.5', '0.1.6-alpha.1', '0.1.6-alpha.2', '0.5.0-0', '0.5.0', '1.0.0'];
 
   const peerMisses = claimed.filter((version) => !satisfiesRange(version, peerRange));
   const peerMissesPlain = claimed.filter((version) => !satisfiesRange(version, peerRange, { includePrerelease: true }));
@@ -838,8 +846,10 @@ console.log('\nDSH 内核兼容声明');
   check('peer 范围明确覆盖 0.2.1-rc.5', satisfiesRange('0.2.1-rc.5', peerRange));
   check('peer 范围明确覆盖 0.3.0-rc.1（本次实测的内核）', satisfiesRange('0.3.0-rc.1', peerRange));
   check('engines.dsh 明确覆盖 0.3.0-rc.1', satisfiesRange('0.3.0-rc.1', engineRange, { includePrerelease: true }));
-  check('范围挡住了 0.4.0 系（未验证的内核不该被默默接受）',
+  check('范围挡住了 0.1.6 及更早（宿主补丁层还不存在）与 0.5.0 系（前瞻声明止于 0.4）',
     refused.every((version) => !satisfiesRange(version, peerRange, { includePrerelease: true }) && !satisfiesRange(version, engineRange, { includePrerelease: true })));
+  // 前瞻声明只在「运行时真的会降级」时才站得住，那一半在 compat.js（第 16 节）。
+  check('engines.dsh 与 peer 是同一份声明（两代判定机制读到的结论必须一致）', engineRange === peerRange);
 
   // 插件清单里内核要读的字段：bundle patch、客户端半、图标与本地化资源。
   const patchRel = pkg.dsh?.bundle?.patch;
@@ -952,6 +962,112 @@ console.log('\n探针：子进程提前退出');
     !(live instanceof Error) && Array.isArray(live?.tools) && live.tools.length === 2,
     live instanceof Error ? live.message : `${live?.tools?.length} 个工具`,
   );
+}
+
+// ── 16. 内核能力协商（跨 DSH 版本适配层）─────────────────────────────────────
+//
+// 适配层的判据是「能力在不在」，不是「版本号几」。下面用假 service 覆盖每一代形状，
+// 并钉住两件容易写错的事：**降级要真的降下去**、**重复路由的错不能被当成形状不对**。
+
+console.log('\n内核能力协商（dsh-plugin/lib/compat.js）');
+{
+  const { DECLARED_MINORS, KERNEL_MATRIX, compatReport, modelVisiblePart, readToolEntries, registerHttpRoute } = await load('dsh-plugin/lib/compat.js');
+
+  // 证据表：两代工具读法 + 补丁层下界，都要在表里出现（表本身是给用户看的诊断口径）。
+  const toolsSources = KERNEL_MATRIX.map((row) => row.tools);
+  check('证据表同时写了 schemas 与 getAll 两代读法', toolsSources.includes('schemas') && toolsSources.includes('getAll'));
+  check('证据表标出了宿主补丁层不存在的年代', KERNEL_MATRIX.some((row) => row.patchLayer === false));
+  check('证据表给未发布的版本留了「靠探测」一行', KERNEL_MATRIX.some((row) => row.tools === 'probe'));
+
+  // DECLARED_MINORS 是「内核跳到没声明过的新线」时的告警依据，必须与 package.json 那句范围一致：
+  // 范围改了而这里忘了改，告警就会对真实支持范围说谎（或反过来把支持的说成不支持）。
+  const pluginPkg = JSON.parse(fs.readFileSync(path.join(REPO, 'dsh-plugin', 'package.json'), 'utf8'));
+  const declaredRange = pluginPkg.engines?.dsh ?? '';
+  const minorsFromRange = [...new Set((declaredRange.match(/>=(\d+\.\d+)/gu) ?? []).map((segment) => segment.slice(2)))];
+  check('DECLARED_MINORS 与 engines.dsh 声明的次版本线一致', JSON.stringify(DECLARED_MINORS) === JSON.stringify(minorsFromRange.sort()), `${DECLARED_MINORS.join('/')} vs ${minorsFromRange.sort().join('/')}`);
+
+  // 0.3.x：只有 getAll()
+  const modern = readToolEntries({ getAll: () => [{ name: 'modern_tool' }] });
+  check('0.3 形状：getAll() 优先并报出来源', modern.source === 'getAll' && modern.entries.length === 1);
+  // 0.2.x 及更早：只有 schemas()
+  const legacy = readToolEntries({ schemas: () => [{ name: 'legacy_tool' }] });
+  check('0.2 形状：没有 getAll 时走 schemas()', legacy.source === 'schemas' && legacy.entries.length === 1);
+  // 根注册表未就绪时 getAll 会抛：必须继续试下一档，而不是把错误当成「没有工具」
+  const halfReady = readToolEntries({
+    getAll: () => { throw new Error('ToolRegistryUnavailableError: root registry not ready'); },
+    schemas: () => [{ name: 'fallback_tool' }],
+  });
+  check('getAll() 抛错时降级到 schemas()，不吞成 0 个工具', halfReady.source === 'schemas' && halfReady.entries.length === 1);
+  // 返回值不是数组也算失败（防止把 Promise 之类当成清单）
+  const notArray = readToolEntries({ getAll: () => 'nope', list: () => [{ name: 'listed' }] });
+  check('返回非数组时继续降级', notArray.source === 'list' && notArray.entries.length === 1);
+  // 一个方法都没有：如实说不知道，而不是抛
+  const none = readToolEntries({});
+  check('没有可用方法时返回空清单 + 来源 none', none.source === 'none' && none.entries.length === 0 && none.error === null);
+  check('service 为 undefined 也不抛', readToolEntries(undefined).source === 'none');
+
+  // 字段名收敛：0.3 叫 parameters，0.2 及更早叫 inputSchema
+  const a = modelVisiblePart({ name: 'x', description: 'd', parameters: { type: 'object' } });
+  const b = modelVisiblePart({ name: 'y', description: 'd', inputSchema: { type: 'object' } });
+  check('parameters 与 inputSchema 收敛成同一形状', JSON.stringify(a.inputSchema) === JSON.stringify(b.inputSchema) && a.description === b.description);
+  check('缺字段时给空串/空对象', modelVisiblePart({}).description === '' && JSON.stringify(modelVisiblePart({}).inputSchema) === '{}');
+
+  // HTTP 注册形状：对象形状是 0.0.1-rc.1 起的全部已发布版本
+  const seen = [];
+  const objectServer = { register: (route) => { seen.push(route); return () => {}; } };
+  const ok = registerHttpRoute(objectServer, { path: '/rea-lite', handler: () => {} });
+  check('对象形状注册成功并返回 disposer', ok.shape === 'object' && typeof ok.dispose === 'function');
+  check('对象形状带 kind/path/handler 三件套', seen[0]?.kind === 'prefix' && seen[0]?.path === '/rea-lite' && typeof seen[0]?.handler === 'function');
+
+  // 重复路由：必须直接抛、**不能**再按位置形状试一次（那会二次注册或掩盖真因）
+  let duplicateCalls = 0;
+  const dupServer = {
+    register: () => {
+      duplicateCalls += 1;
+      throw new Error('webserver: duplicate prefix route "/rea-lite"');
+    },
+  };
+  let dupError = null;
+  try {
+    registerHttpRoute(dupServer, { path: '/rea-lite', handler: () => {} });
+  } catch (caught) {
+    dupError = caught;
+  }
+  check('重复路由的错原样抛出', dupError !== null && /duplicate/u.test(dupError.message));
+  check('重复路由不再回退重试（只调了一次 register）', duplicateCalls === 1, `${duplicateCalls} 次`);
+
+  // 位置形状（假想的未来/分支实现）：对象调用抛 TypeError 时才退一格
+  const positionalServer = {
+    register: (...args) => {
+      if (typeof args[0] === 'object') throw new TypeError('not a function');
+      return () => {};
+    },
+  };
+  const pos = registerHttpRoute(positionalServer, { path: '/rea-lite', handler: () => {} });
+  check('对象形状抛 TypeError 时回退到位置形状', pos.shape === 'positional' && typeof pos.dispose === 'function');
+
+  const broken = { register: () => { throw new Error('boom'); } };
+  const unsupported = registerHttpRoute(broken, { path: '/rea-lite', handler: () => {} });
+  check('两种形状都不行时如实报 unsupported 并带原始错', unsupported.shape === 'unsupported' && /boom/u.test(String(unsupported.error)));
+  check('没有 webServer 时返回 no-op disposer 而不是抛', typeof registerHttpRoute(undefined, { path: '/x', handler: () => {} }).dispose === 'function');
+
+  // 对象形状被接受但没给 disposer：算成功、且**不再**按位置形状补一次（同一路径会注册两遍）。
+  let silentCalls = 0;
+  const noDisposerServer = { register: () => { silentCalls += 1; } };
+  const silent = registerHttpRoute(noDisposerServer, { path: '/rea-lite', handler: () => {} });
+  check('没有 disposer 也算注册成功（不误判为 unsupported）', silent.shape === 'object-no-disposer' && silent.error === null);
+  check('没有 disposer 时不再重试位置形状（避免重复注册）', silentCalls === 1, `${silentCalls} 次`);
+
+  // 汇总报告：面板 /rea-lite/state 的 compat 字段就是它
+  const fakeCtx = { get: (name) => (name === 'tools' ? { getAll: () => [{ name: 'mcp__rea__a' }] } : name === 'webServer' ? { register: () => () => {} } : undefined) };
+  const report = compatReport(fakeCtx, { httpShape: 'object' });
+  check('报告带内核版本字段（读不到时为 null，不影响功能）', report.kernel.version === null || typeof report.kernel.version === 'string');
+  check('报告带工具清单来源与条数', report.tools.source === 'getAll' && report.tools.count === 1);
+  check('报告回显 HTTP 形状', report.http.registerShape === 'object');
+  check('能力齐备时没有告警', report.warnings.length === 0, report.warnings.join('; '));
+  check('读不到版本号时不当成告警（CLI/测试里本来就没有内核）', report.kernel.version === null ? report.warnings.length === 0 : true);
+  const degraded = compatReport({ get: () => undefined });
+  check('能力缺失时给出降级告警（而不是静默）', degraded.warnings.length >= 2, degraded.warnings.join('; '));
 }
 
 try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 清理失败不影响结论 */ }

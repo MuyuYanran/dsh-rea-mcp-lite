@@ -239,6 +239,8 @@ function baseState(overrides = {}) {
     savings: 97.5,
     live: { toolCount: 3, tokens: 700 },
     server: { known: true, phase: 'active', toolCount: 3 },
+    // 内核能力协商结论（新内核/旧内核都可能缺这一块，缺了就不显示那一截页脚）。
+    compat: { kernel: { version: '0.3.0-rc.1', source: 'package', line: '0.3', declared: true }, tools: { source: 'getAll', count: 3, error: null }, http: { registerShape: 'object' }, warnings: [] },
     // 预设存储位置（不在插件目录里，升级插件不会清掉）。
     presetStore: { path: '/home/u/.dsh/rea-lite/presets.json', dir: '/home/u/.dsh/rea-lite', exists: true, count: 0, writable: true },
     updates: {
@@ -351,8 +353,18 @@ console.log('\n有状态、未检查更新');
   check('默认落在「概览」分区', text.includes('当前生效'));
   check('概览区渲染出成本卡片与快捷操作', text.includes('上下文构成') && text.includes('快捷操作'));
   check('显示配置写入路径', text.includes('/gw/config.json'));
+  // 内核适配结论跟着页脚走：升级内核后「页面对了但数字不对」先看这一截。
+  check('页脚带内核适配结论（版本/清单来源/HTTP 形状）', text.includes('内核适配') && text.includes('0.3.0-rc.1') && text.includes('getAll'));
   check('概览区不渲染功能族列表（那是另一个分区）', !text.includes('会话与导航'));
   check('概览区不渲染更新与体检（那是另一个分区）', !text.includes('检查更新'));
+}
+
+// 旧内核（或网关没带 compat）时不显示那一截，而不是显示「未知 · ?」。
+{
+  const { component, runtime } = buildComponent();
+  const tree = runtime.render(component, [[[HOOK.state, baseState({ compat: null })]]]);
+  const text = textOf(tree).join(' ');
+  check('没有 compat 时页脚不显示内核适配', !text.includes('内核适配'), text.slice(-60));
 }
 
 // ── 2b. 分区：功能族 ───────────────────────────────────────────────────────

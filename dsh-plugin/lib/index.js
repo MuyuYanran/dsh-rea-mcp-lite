@@ -11,6 +11,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+// 内核能力协商（跨 DSH 版本适配层）：所有「这个 ctx 上有哪些方法」的问题都归它答。
+import { compatReport, modelVisiblePart, readToolEntries, registerHttpRoute } from './compat.js';
 
 export const name = 'dsh-rea-lite-panel';
 // webServer 必须声明（而非 ctx.get）：声明式注入会在服务就绪后才运行 apply()。
@@ -186,29 +188,19 @@ function probeWritable(configPath) {
  *   返回 `ToolDefinition[]`（字段仍是 name / description / parameters）；`schemas()` 已不存在。
  * - 0.2.x 及更早只有非公开的 `schemas()`，返回同形状的纯 schema 数组。
  * `getAll()` 在根注册表未就绪时会抛 ToolRegistryUnavailableError，所以整段仍然兜住。
+ * 探测顺序与降级都在 compat.js（`readToolEntries`）里，这里只做口径计算。
  */
 export function liveReaTools(ctx) {
-  const service = ctx?.get?.('tools');
-  let entries = [];
-  try {
-    if (service !== undefined && typeof service.getAll === 'function') entries = service.getAll();
-    else if (service !== undefined && typeof service.schemas === 'function') entries = service.schemas();
-  } catch {
-    entries = [];
-  }
+  const { entries } = readToolEntries(ctx?.get?.('tools'));
   let toolCount = 0;
   let chars = 0;
   const prefix = `mcp__${SERVER_NAME}__`;
-  for (const schema of entries ?? []) {
-    const toolName = schema?.name;
-    if (typeof toolName !== 'string' || !toolName.startsWith(prefix)) continue;
+  for (const entry of entries) {
+    const { name: toolName, description, inputSchema } = modelVisiblePart(entry);
+    if (!toolName.startsWith(prefix)) continue;
     toolCount += 1;
     // 与 lite.mjs / snapshot.mjs 同一口径：只有 name + description + parameters 进模型上下文。
-    chars += JSON.stringify({
-      name: toolName,
-      description: typeof schema.description === 'string' ? schema.description : '',
-      inputSchema: schema.parameters ?? {},
-    }).length;
+    chars += JSON.stringify({ name: toolName, description, inputSchema }).length;
   }
   return { toolCount, chars, tokens: Math.round(chars / CHARS_PER_TOKEN) };
 }
@@ -493,6 +485,9 @@ export function computeState(input) {
     // 外部工具位置（REA 靠 child.env 里的 REA_*_COMMAND / *_PATH 找本机程序）。
     // null 表示网关还是旧版、没有 toolchains.mjs —— 面板据此隐藏整页。
     toolchains,
+    // 内核能力协商（DSH 版本 / 工具清单读法 / HTTP 注册形状 / 降级告警）。
+    // 这是「插件跑在哪个内核上、走了哪条通路」的唯一权威答案。
+    compat: input.compat ?? null,
     warnings,
   };
 }
@@ -610,6 +605,8 @@ export function apply(ctx, config) {
       snapshot,
       tokensOfChars,
       live,
+      // 内核能力协商结论：升级内核后「页面对了但数字不对」先看这一块。
+      compat: compatReport(ctx, { httpShape }),
       server,
       updates: config.updates ?? {},
       extras: typeof extrasOf === 'function' ? extrasOf(table, config.bundleExtras) : [],
@@ -1296,7 +1293,21 @@ export function apply(ctx, config) {
     }
   };
 
-  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: API_PREFIX, handler }), 'dsh-rea-lite-panel: 面板 API');
+  // 注册形状跨版本：0.0.1-rc.1 起全部已发布版本都是对象形状，
+  // 但未来内核若改成位置参数，适配层退一格而不是让整页 500（见 compat.js）。
+  // 注册仍放在 effect 里：effect 重跑时要重新注册，不能复用上一次的 disposer。
+  let httpShape = null;
+  ctx.effect(() => {
+    const http = registerHttpRoute(ctx.webServer, { kind: 'prefix', path: API_PREFIX, handler });
+    httpShape = http.shape;
+    if (http.error !== null) console.error(`[rea-lite] HTTP 路由注册失败：${http.error}`);
+    return http.dispose;
+  }, 'dsh-rea-lite-panel: 面板 API');
+  // 能力协商结论只打一次：升级内核后排查「页面对了但数字不对」先看这一行。
+  const compat = compatReport(ctx, { httpShape });
+  console.log(`[rea-lite] 内核 ${compat.kernel.version ?? '未知'}${compat.kernel.line === null ? '' : ` (${compat.kernel.line})`}`
+    + ` · 工具清单走 ${compat.tools.source} · HTTP ${httpShape}`);
+  for (const warning of compat.warnings) console.warn(`[rea-lite] ${warning}`);
 }
 
 export default { name, inject, apply };

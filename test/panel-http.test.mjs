@@ -16,6 +16,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, '..');
 const PLUGIN = path.join(REPO, 'dsh-plugin', 'lib', 'index.js');
 
+// 键数与分组数从目录本身派生（加一个外部工具位置不该弄红这条断言）。
+const { TOOLCHAINS, GROUPS } = await import(pathToFileURL(path.join(REPO, 'src', 'toolchains.mjs')).href);
+
 let passed = 0;
 let failed = 0;
 function check(name, ok, detail) {
@@ -73,7 +76,8 @@ try {
   const state = await (await fetch(`${panel.base}/rea-lite/state`)).json();
   check('GET /state 返回状态本体', state.ok === true && typeof state.configPath === 'string');
   check('状态里带工具位置目录', state.toolchains !== null && Array.isArray(state.toolchains.rows));
-  check('工具位置覆盖全部键与分组', state.toolchains.rows.length === 39 && state.toolchains.groups.length === 8);
+  check('工具位置覆盖全部键与分组', state.toolchains.rows.length === TOOLCHAINS.length && state.toolchains.groups.length === GROUPS.length,
+    `${state.toolchains.rows.length}/${TOOLCHAINS.length} 键，${state.toolchains.groups.length}/${GROUPS.length} 组`);
 
   const asDir = await (await fetch(`${panel.base}/rea-lite/toolchains?want=dir&path=${encodeURIComponent(REPO)}`)).json();
   check('GET 浏览：列出仓库根目录', asDir.ok === true && asDir.entries.some((entry) => entry.name === 'src'));
